@@ -20,7 +20,9 @@ Main jobs, in order of frequency:
 2. **Look first, edit second.** Opening an item shows it. Editing is a separate, deliberate step.
 3. **Only interrupt when it matters.** Ask for a check only when the person can see and fix the problem.
 4. **Never lose anything silently.** That covers edits, uploads and images already paid for.
-5. **Clothes are the interface.** Pictures lead; text and controls stay quiet.
+5. **The picture says what it is.** The owner asked for no text descriptions. Tiles are pictures only, apart from a short status such as
+   "Check". Never add names, captions or descriptions to them. The name appears once an item is opened, and is always there for
+   screen readers and search.
 6. **Plain British English.** Say what happened and what to do next. No model names, scores or checker wording.
 
 ## Naming standard
@@ -34,7 +36,7 @@ Main jobs, in order of frequency:
 
 ## What already works: keep it
 
-Selecting many photos at once, saving without a form, carrying on after the page is closed, pictures on white, square
+Picture-only tiles, selecting many photos at once, saving without a form, carrying on after the page is closed, pictures on white, square
 tiles three across on a phone, empty categories hidden, and 44 px controls.
 
 ## Work list
@@ -80,8 +82,7 @@ Done when: a flagged item can be settled in one tap after opening it.
 redoing costs about 5 to 10 cents. Do: tap the image to compare with the original; put the other two under "Change image", with the cost
 beside "Redo". Done when: nothing that costs money can be started without its cost being visible.
 
-**8. Show the right second line on tiles.** Found: tiles show fit, so a cap says "Relaxed", or repeat the category. Do: show size if
-known, otherwise nothing. Hide Fit for shoes and accessories, and Team for anything but sports shirts. Done when: no tile or form shows a
+**8. Show only the details that apply.** Found: a cap is asked for a fit and trainers for a team. Do: hide Fit for shoes and accessories, and Team for anything but sports shirts. Done when: no item shows a
 detail that makes no sense for that type.
 
 **9. Help people find things as the wardrobe grows.** Found: filters already run off the phone screen (626 px in a 358 px space) with

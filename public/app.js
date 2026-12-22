@@ -2,7 +2,7 @@ import { TYPES } from "/types.js";
 
 const CATEGORIES = Object.keys(TYPES);
 const FITS = ["", "skinny", "slim", "regular", "relaxed", "oversized"];
-const FIELDS = ["name", "type", "size", "fit", "colour", "material", "brand", "team", "pattern", "description"];
+const FIELDS = ["name", "type", "size", "fit", "colour", "material", "brand", "team", "pattern"];
 const $ = (id) => document.getElementById(id);
 const label = (c) => c && c[0].toUpperCase() + c.slice(1);
 
@@ -60,11 +60,9 @@ function render() {
   const shown = groups.find(([key]) => key === filter)[2];
   $("grid").replaceChildren(...shown.map((item) => {
     const badge = !item.is_read ? "Reading…" : working(item) ? "Pressing…" : needsCheck(item) ? "Check" : "";
-    return el("li", {}, el("button", { type: "button", className: working(item) ? "pending" : "", disabled: !item.is_read, title: item.name, onclick: () => open(item.id) },
+    return el("li", {}, el("button", { type: "button", className: working(item) ? "pending" : "", disabled: !item.is_read, title: item.name, ariaLabel: [item.name, item.size && `size ${item.size}`, badge].filter(Boolean).join(", "), onclick: () => open(item.id) },
       el("img", { src: item.clean_url ?? item.original_url, alt: "", loading: "lazy" }),
       ...(badge ? [el("span", { className: "badge", textContent: badge })] : []),
-      el("span", { className: "name", textContent: item.name }),
-      el("span", { className: "meta", textContent: [item.size, label(item.fit)].filter(Boolean).join(" · ") || label(item.category) }),
     ));
   }));
   $("empty").hidden = shown.length > 0;

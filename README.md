@@ -1,7 +1,7 @@
 # Wardrobe
 
 A digital wardrobe that runs entirely on Cloudflare. Add photos of your clothes and everything else is
-automatic: each item is described, given a clean image on white, and filed by category.
+automatic: each item is identified, given a clean image on white, and filed by category.
 
 - **Clothes** get an "ironed" AI image, which a second AI compares with the photo. If it does not match well, it is
   made once more with the mistakes pointed out, and if still not right the item is marked "Check".
@@ -17,7 +17,7 @@ automatic: each item is described, given a clean image on white, and filed by ca
 | Item details | D1 |
 | Original and pressed images | R2 |
 | Resizing, close-ups and background removal | Images |
-| Descriptions and checking | Workers AI, Gemma 4 26B |
+| Identifying items and checking images | Workers AI, Gemma 4 26B |
 | Pressed images | AI Gateway, OpenAI GPT Image 2.6 Sunburst (backup: Workers AI, FLUX.2 klein 4B) |
 | Reading and pressing in the background | Workflows |
 | Sign-in | Access |
