@@ -1,6 +1,7 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { GOOD_SCORE, cutOut, forReading, press, read } from "./ai.ts";
 import { parseReading, type Box, type Details } from "./garment.ts";
+import { standardName } from "./names.ts";
 import { WENT_WRONG, find, giveUp, remove, type Row } from "./items.ts";
 
 export type Job = { id: string; owner: string; edits?: Partial<Details>; real?: boolean };
@@ -49,10 +50,10 @@ async function readPhoto(env: Env, job: Job): Promise<"item" | "label" | "none">
   }
   // A label stays unread until it has been matched up, so it is never mistaken for an item.
   await env.DB.prepare(
-    `UPDATE items SET is_read = ?, status = ?, name = ?, category = ?, colour = ?, pattern = ?, material = ?, brand = ?, size = ?,
+    `UPDATE items SET is_read = ?, status = ?, name = ?, type = ?, category = ?, colour = ?, pattern = ?, material = ?, brand = ?, team = ?, size = ?,
      fit = ?, description = ?, detail_box = ? WHERE id = ? AND owner = ?`,
   ).bind(found.kind === "item" ? 1 : 0, understood ? "saved" : "draft", found.kind === "label" ? "Label" : found.name,
-    found.category, found.colour, found.pattern, found.material, found.brand, found.size, found.fit, found.description,
+    found.type, found.category, found.colour, found.pattern, found.material, found.brand, found.team, found.size, found.fit, found.description,
     found.box ? JSON.stringify(found.box) : "", item.id, item.owner).run();
   return found.kind;
 }
@@ -75,8 +76,10 @@ async function addLabel(env: Env, job: Job) {
      ORDER BY position DESC LIMIT 1`,
   ).bind(label.owner, label.batch, label.position).first<Row>();
   if (!item) return giveUp(env, job, "This looks like a label, but there was no item before it. Add the item and its label together.");
-  await env.DB.prepare("UPDATE items SET size = ?, brand = ?, material = ?, fit = ? WHERE id = ? AND owner = ?")
-    .bind(label.size || item.size, label.brand || item.brand, label.material || item.material, label.fit || item.fit,
+  const brand = label.brand || item.brand;
+  const name = item.name === standardName(item) ? standardName({ ...item, brand }) : item.name;
+  await env.DB.prepare("UPDATE items SET name = ?, size = ?, brand = ?, material = ?, fit = ? WHERE id = ? AND owner = ?")
+    .bind(name, label.size || item.size, brand, label.material || item.material, label.fit || item.fit,
       item.id, item.owner).run();
   await remove(env, label);
 }

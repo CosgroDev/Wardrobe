@@ -3,18 +3,18 @@ import { test } from "node:test";
 import { cropFor, editPrompt, parseEdits, parseReading, pressedPrompt, touchesEdge } from "../src/garment.ts";
 
 test("edits are trimmed and unknown fields dropped", () => {
-  assert.deepEqual(parseEdits({ name: " Blue shirt ", category: "shirts", fit: "slim", owner: "x" }),
-    { name: "Blue shirt", category: "shirts", fit: "slim" });
+  assert.deepEqual(parseEdits({ name: " Blue shirt ", type: "shirt", fit: "slim", owner: "x" }),
+    { name: "Blue shirt", type: "shirt", category: "shirts", fit: "slim" });
 });
 
 test("bad edits are rejected", () => {
-  for (const bad of [null, [], { name: " " }, { name: 3 }, { category: "hats" }, { fit: "baggy" }, { size: "x".repeat(31) }])
+  for (const bad of [null, [], { name: " " }, { name: 3 }, { type: "hats" }, { fit: "baggy" }, { size: "x".repeat(31) }])
     assert.equal(typeof parseEdits(bad), "string");
 });
 
 test("a usable reading is kept", () => {
-  const r = parseReading('{"kind":"item","name":"Mustard tee","category":"t-shirts","fit":"slim","brand":"Unknown","size":"M","legible_text":"M","detail_box":[10,20,30,40]}');
-  assert.equal(r.name, "Mustard tee");
+  const r = parseReading('{"kind":"item","type":"T-shirt","colour":"yellow","second_colour":"none","fit":"slim","brand":"Unknown","size":"M","legible_text":"M","detail_box":[10,20,30,40]}');
+  assert.equal(r.name, "Yellow T-shirt");
   assert.equal(r.fit, "slim");
   assert.equal(r.size, "M");
   assert.equal(r.brand, "");
@@ -42,7 +42,7 @@ test("printed fibre content wins, and a label's own fabric is ignored", () => {
 });
 
 test("a broken reading falls back to blanks", () => {
-  for (const bad of ["not json", null, undefined, '{"category":"hats","fit":7,"detail_box":[5,5,1,1]}']) {
+  for (const bad of ["not json", null, undefined, '{"type":"hats","fit":7,"detail_box":[5,5,1,1]}']) {
     const r = parseReading(bad);
     assert.equal(r.name, "New item");
     assert.equal(r.category, "other");
@@ -71,8 +71,8 @@ test("an item running off the frame is spotted", () => {
 });
 
 test("prompts carry the description, close-up and corrections", () => {
-  const p = pressedPrompt(parseReading({ name: "Mustard tee", description: "Short-sleeved." }), true);
-  assert.match(p, /Mustard tee\. Short-sleeved\. Image 1 is a close-up/);
+  const p = pressedPrompt(parseReading({ type: "T-shirt", colour: "yellow", description: "Short-sleeved." }), true);
+  assert.match(p, /Yellow T-shirt, yellow\. Short-sleeved\. Image 1 is a close-up/);
   const shirt = { category: "shirts", name: "Shirt" };
   assert.match(editPrompt(shirt, "Logo missing."), /avoid them: Logo missing\./);
   assert.doesNotMatch(editPrompt(shirt), /earlier attempt/);

@@ -5,6 +5,7 @@ automatic: each item is described, given a clean image on white, and filed by ca
 
 - **Clothes** get an "ironed" AI image, which a second AI compares with the photo. If it does not match well, it is
   made once more with the mistakes pointed out, and if still not right the item is marked "Check".
+- **Names are standard**: team or brand, main colour, type, such as "Vans black trainers". The rule is in `src/names.ts`.
 - **Shoes and accessories** are shown by themselves, without the foot, hand or anything else in the photo.
 - **Use real photo** switches any item to the original with its background removed.
 - **Size, brand, fabric and fit** are read from labels. Photograph a label straight after its item and the two are

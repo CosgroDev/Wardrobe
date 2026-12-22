@@ -23,7 +23,7 @@ button:disabled, .busy { opacity: .55; cursor: wait; }
 #grid img { width: 100%; aspect-ratio: 1; object-fit: contain; background: #fff; }
 #grid .pending img { opacity: .45; }
 #grid .name, #grid .meta { padding: 0 .5rem; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#grid .name { font-weight: 600; padding-top: .3rem; }
+#grid .name { font-weight: 600; margin-top: .3rem; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 #grid .meta { color: var(--muted); font-size: .75rem; padding-bottom: .5rem; }
 #grid .badge { position: absolute; top: .3rem; left: .3rem; padding: .05rem .4rem; border-radius: 4px; background: var(--ink); color: #fff; font-size: .75rem; }
 #empty { color: var(--muted); text-align: center; padding: 3rem 1rem; }

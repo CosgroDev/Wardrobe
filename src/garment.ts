@@ -1,22 +1,20 @@
-export const CATEGORIES = [
-  "shirts", "t-shirts", "knitwear", "outerwear", "trousers", "shorts",
-  "dresses", "skirts", "shoes", "accessories", "other",
-] as const;
+import { ALL_TYPES, categoryOf, standardName, tidyBrand, tidyTeam } from "./names.ts";
+
 export const FITS = ["", "skinny", "slim", "regular", "relaxed", "oversized"] as const;
 /** Things that are tidied up rather than ironed flat. The backup image model is no good at these. */
 export const NOT_IRONED = ["shoes", "accessories"];
 
 const LIMITS = {
-  name: 100, colour: 60, pattern: 100, material: 60, brand: 60, size: 30, description: 1000,
+  name: 100, colour: 60, pattern: 100, material: 60, brand: 60, team: 60, size: 30, description: 1000,
 } as const;
 type TextField = keyof typeof LIMITS;
 const TEXT_FIELDS = Object.keys(LIMITS) as TextField[];
 
-export type Field = TextField | "category" | "fit";
+export type Field = TextField | "type" | "category" | "fit";
 export type Details = Record<Field, string>;
 /** [top, left, bottom, right], each 0-1000. */
 export type Box = [number, number, number, number];
-export type Reading = Details & { kind: "item" | "label" | "none"; box: Box | null };
+export type Reading = Details & { kind: "item" | "label" | "none"; box: Box | null; badge: Box | null };
 
 const oneOf = (list: readonly string[], v: unknown): v is string => typeof v === "string" && list.includes(v);
 
@@ -33,9 +31,10 @@ export function parseEdits(input: unknown): Partial<Details> | string {
     out[field] = value.trim();
   }
   if (out.name === "") return "Please give the item a name";
-  if (body.category !== undefined) {
-    if (!oneOf(CATEGORIES, body.category)) return "Unknown category";
-    out.category = body.category;
+  if (body.type !== undefined) {
+    if (!oneOf(ALL_TYPES, body.type)) return "Unknown type";
+    out.type = body.type;
+    out.category = categoryOf(body.type);
   }
   if (body.fit !== undefined) {
     if (!oneOf(FITS, body.fit)) return "Unknown fit";
@@ -64,19 +63,29 @@ export function parseReading(reply: unknown): Reading {
   // The model guesses brands from styling, so keep a brand or size only if it also transcribed it from the photo.
   const squash = (v: unknown) => (typeof v === "string" ? v.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "") : "");
   const seen = squash(raw.legible_text);
-  for (const field of ["brand", "size"] as const) if (!seen.includes(squash(text[field]))) text[field] = "";
+  for (const field of ["brand", "team", "size"] as const) if (!seen.includes(squash(text[field]))) text[field] = "";
   if (/\bfit$/i.test(text.brand)) text.brand = ""; // "Slim fit" on a label is not a brand
+  const type = oneOf(ALL_TYPES, raw.type) ? raw.type : "";
+  // Small logos on clothes get misread; on shoes they are large enough to trust.
+  const logo = typeof raw.logo_brand === "string" ? raw.logo_brand.replace(/\s+(swoosh|logo|symbol)$/i, "").trim() : "";
+  if (!text.brand && categoryOf(type) === "shoes" && !/^(unknown|none|n\/a)$/i.test(logo)) text.brand = logo.slice(0, LIMITS.brand);
+  text.brand = tidyBrand(text.brand);
+  text.team = tidyTeam(text.team);
+  const plain = (v: unknown) => (typeof v === "string" && v !== "none" ? v : "");
+  text.colour = [...new Set([plain(raw.colour), plain(raw.second_colour)])].filter(Boolean).join(" and ");
   const fibre = typeof raw.fibre_content === "string" && /\d\s*%/.test(raw.fibre_content) ? raw.fibre_content.trim().slice(0, LIMITS.material) : "";
   // A label close-up says nothing reliable about fabric unless it prints the fibre content.
   text.material = fibre || (raw.kind === "label" ? "" : text.material);
   const printedFit = String(raw.legible_text ?? "").match(/\b(skinny|slim|regular|relaxed|oversized)\s+fit\b/i)?.[1].toLowerCase();
   return {
     ...text,
-    name: text.name || "New item",
-    category: oneOf(CATEGORIES, raw.category) ? raw.category : "other",
+    name: type ? standardName({ ...text, type }) : "New item",
+    type: type || "item",
+    category: categoryOf(type),
     fit: printedFit ?? (oneOf(FITS, raw.fit) ? raw.fit : ""),
     kind: raw.kind === "label" || raw.kind === "none" ? raw.kind : "item",
     box: parseBox(raw.detail_box),
+    badge: parseBox(raw.badge_box),
   };
 }
 

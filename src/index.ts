@@ -1,6 +1,7 @@
 import { signedInEmail } from "./auth.ts";
 import { parseEdits, type Details } from "./garment.ts";
 import { WENT_WRONG, find, giveUp, giveUpOnDead, remove, type Row } from "./items.ts";
+import { standardName } from "./names.ts";
 import { page } from "./pages.ts";
 import type { Job } from "./workflow.ts";
 export { ItemWorkflow } from "./workflow.ts";
@@ -56,6 +57,9 @@ async function save(request: Request, env: Env, item: Row) {
   if (!item.is_read) return fail(409, "This photo is still being read");
   const edits = parseEdits(await request.json().catch(() => null));
   if (typeof edits === "string") return fail(400, edits);
+  // Keep the standard name in step with the details, unless the user has given the item a name of their own.
+  const automatic = item.name === "New item" || item.name === standardName(item);
+  if (automatic && (edits.name ?? item.name) === item.name) edits.name = standardName({ ...item, ...edits });
   // Column names come from parseEdits' fixed list, never from the request.
   const fields = Object.keys(edits) as (keyof Details)[];
   const row = await env.DB.prepare(

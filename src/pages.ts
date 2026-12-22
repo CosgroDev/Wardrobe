@@ -2,10 +2,12 @@ import html from "../public/index.html";
 import css from "../public/style.css";
 // wrangler.jsonc bundles this browser script as text, not as code
 import js from "../public/app.js";
+import { TYPES } from "./names.ts";
 
 const FILES: Record<string, [body: string, type: string]> = {
   "/": [html as string, "text/html"],
   "/style.css": [css as string, "text/css"],
+  "/types.js": [`export const TYPES = ${JSON.stringify(TYPES)};`, "text/javascript"],
   "/app.js": [js as string, "text/javascript"],
 };
 

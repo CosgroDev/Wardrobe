@@ -1,8 +1,10 @@
-const CATEGORIES = ["shirts", "t-shirts", "knitwear", "outerwear", "trousers", "shorts", "dresses", "skirts", "shoes", "accessories", "other"];
+import { TYPES } from "/types.js";
+
+const CATEGORIES = Object.keys(TYPES);
 const FITS = ["", "skinny", "slim", "regular", "relaxed", "oversized"];
-const FIELDS = ["name", "category", "size", "fit", "colour", "material", "brand", "pattern", "description"];
+const FIELDS = ["name", "type", "size", "fit", "colour", "material", "brand", "team", "pattern", "description"];
 const $ = (id) => document.getElementById(id);
-const label = (c) => c && (c === "t-shirts" ? "T-shirts" : c[0].toUpperCase() + c.slice(1));
+const label = (c) => c && c[0].toUpperCase() + c.slice(1);
 
 let items = [];
 let filter = "all";
@@ -218,7 +220,11 @@ $("editor").addEventListener("cancel", (e) => { if ($("save").disabled) e.preven
 $("editor").onclose = () => { current = null; };
 
 $("form").elements.fit.append(...FITS.map((f) => el("option", { value: f, textContent: label(f) || "Not set" })));
-$("form").elements.category.append(...CATEGORIES.map((c) => el("option", { value: c, textContent: label(c) })));
+$("form").elements.type.append(...CATEGORIES.map((c) => {
+  const group = el("optgroup", { label: label(c) });
+  group.append(...TYPES[c].map((t) => el("option", { value: t, textContent: label(t) })));
+  return group;
+}));
 try {
   items = await api("/api/items");
   render();

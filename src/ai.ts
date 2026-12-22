@@ -1,4 +1,5 @@
-import { CATEGORIES, FITS, NOT_IRONED, cropFor, editPrompt, parseReading, pressedPrompt, touchesEdge, type Box, type Details, type Reading } from "./garment.ts";
+import { FITS, NOT_IRONED, cropFor, editPrompt, parseReading, pressedPrompt, touchesEdge, type Box, type Details, type Reading } from "./garment.ts";
+import { ALL_TYPES, COLOURS, standardName, tidyTeam } from "./names.ts";
 
 const VISION_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 /** Paid from prepaid AI Gateway credits. Far more faithful than the backup. */
@@ -51,11 +52,13 @@ async function look(env: Env, prompt: string, images: Bytes[], properties: Recor
 const text = { type: "string" };
 
 export async function read(env: Env, photo: Bytes): Promise<Reading> {
-  return parseReading(await look(env,
+  const found = parseReading(await look(env,
     "Catalogue this photo for a digital wardrobe, in British English. " +
     "kind: 'item' if it shows an item of clothing, shoes or an accessory; 'label' if it is a close-up of a size, brand or care label " +
     "with no whole item in view; 'none' if it shows neither. Describe only the main item, not its surroundings or creases. " +
-    "name: short, in sentence case. colour: specific, such as navy rather than blue, allowing for dim lighting. " +
+    "type: the closest match; a replica or team top is a football, rugby or cricket shirt. " +
+    "colour: the main colour, allowing for dim or tinted lighting. second_colour: only if it covers a large part of the item, not trim or print; otherwise none. " +
+    "team: the sports team or club, only if its name is readable as words, spelt exactly as printed; otherwise an empty string. " +
     "description: two or three precise sentences covering sleeve or leg length, neckline or closure, every colour, " +
     "the stripe, check or motif layout, and where each logo, rip, patch or pocket sits. " +
     "In every field, name a team, club or model only if you can read its name in the photo, spelt as printed; otherwise just say football crest or similar. " +
@@ -63,16 +66,39 @@ export async function read(env: Env, photo: Bytes): Promise<Reading> {
     "fibre_content: the fibre percentages if printed on a label, such as '98% cotton, 2% elastane', otherwise an empty string. " +
     "material: the likeliest main fabric of the item. " +
     "brand: only a brand name you can read as written words. Never infer it from stripes, a logo shape or style, and never use words about fit, size or fabric. Otherwise an empty string. " +
+    "logo_brand: the brand whose symbol is unmistakably visible, such as the Nike swoosh. Stripes, shape and style do not count. Otherwise an empty string. " +
     "size: only if legible on a label or the item, otherwise an empty string. Give just the size, such as M, 32/34 or UK 9. " +
     "fit: if a label states the fit, use that; otherwise judge it from the cut and proportions; empty for shoes and accessories. " +
-    "detail_box: [top, left, bottom, right] scaled 0-1000, tightly round the most distinctive logo, print, motif or feature, not a neck label.",
+    "detail_box: [top, left, bottom, right] scaled 0-1000, tightly round the most distinctive logo, print, motif or feature, not a neck label. " +
+    "badge_box: the same, tightly round the club or team badge; all zeros if there is none.",
     [photo],
     {
       kind: { type: "string", enum: ["item", "label", "none"] }, legible_text: text, fibre_content: text,
-      name: text, category: { type: "string", enum: CATEGORIES }, colour: text, pattern: text, material: text,
-      brand: text, size: text, fit: { type: "string", enum: FITS }, description: text,
+      type: { type: "string", enum: ALL_TYPES }, colour: { type: "string", enum: COLOURS },
+      second_colour: { type: "string", enum: ["none", ...COLOURS] }, pattern: text, material: text, brand: text, logo_brand: text, team: text, size: text, fit: { type: "string", enum: FITS }, description: text,
       detail_box: { type: "array", items: { type: "integer" }, minItems: 4, maxItems: 4 },
+      badge_box: { type: "array", items: { type: "integer" }, minItems: 4, maxItems: 4 },
     }));
+  if (found.category !== "sports shirts") return found;
+  const team = await readBadge(env, photo, found.badge).catch((error) => {
+    console.warn("badge not read", String(error));
+    return "";
+  });
+  // Lettering on a badge is too small to trust in the full photo: similar club names get mixed up.
+  const seen = team || (found.badge && /\bFC$/.test(found.team) ? "" : found.team);
+  return { ...found, team: seen, name: standardName({ ...found, team: seen }) };
+}
+
+/** Reads the club name from an enlarged badge. */
+async function readBadge(env: Env, photo: Bytes, badge: Box | null): Promise<string> {
+  const { width, height } = (await env.IMAGES.info(new Blob([photo]).stream())) as { width: number; height: number };
+  const crop = cropFor(badge, width, height);
+  if (!crop) return "";
+  const reply = await look(env,
+    "This is a close-up of a team badge on a shirt. letters: spell out the name written on the badge one letter at a time, separated by hyphens, " +
+    "exactly as printed, without guessing which club it is. name: those same letters joined into words. Both are empty strings if you cannot read a name.",
+    [await jpeg(env, photo, { trim: crop, width: 1024, height: 1024, fit: "cover" })], { letters: text, name: text });
+  return tidyTeam(String(JSON.parse(String(reply)).name ?? "").trim().slice(0, 60));
 }
 
 async function generateBackup(env: Env, prompt: string, references: Bytes[]): Promise<Uint8Array<ArrayBuffer>> {
