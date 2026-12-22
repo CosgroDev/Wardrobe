@@ -1,10 +1,11 @@
 import { signedInEmail } from "./auth.ts";
+import { checkRoute, createCheck, findCheck, listFit, saveYardstick } from "./checks.ts";
 import { parseEdits, type Details } from "./garment.ts";
 import { WENT_WRONG, find, giveUp, giveUpOnDead, remove, restore, type Row } from "./items.ts";
 import { standardName } from "./names.ts";
 import { page } from "./pages.ts";
 import type { Job } from "./workflow.ts";
-export { ItemWorkflow } from "./workflow.ts";
+export { CheckWorkflow, ItemWorkflow } from "./workflow.ts";
 
 const MAX_UPLOAD = 10 * 1024 * 1024;
 
@@ -43,13 +44,16 @@ async function create(request: Request, env: Env, owner: string) {
     return fail(422, "That file could not be read as a photo");
   }
   const params = new URL(request.url).searchParams;
+  // Something bought after a fit check arrives with its size already known.
+  const bought = params.get("check") ? await findCheck(env, params.get("check")!, owner) : null;
   const id = crypto.randomUUID();
   const originalKey = `${id}/original`;
   await env.PHOTOS.put(originalKey, photo, { httpMetadata: { contentType: type } });
   const row = await env.DB.prepare(
-    `INSERT INTO items (id, owner, status, name, category, original_key, is_read, batch, position, job)
-     VALUES (?, ?, 'saved', 'New item', 'other', ?, 0, ?, ?, ?) RETURNING *`,
-  ).bind(id, owner, originalKey, (params.get("batch") ?? "").slice(0, 36) || id, Number(params.get("position")) || 0, `${id}-new`).first<Row>();
+    `INSERT INTO items (id, owner, status, name, category, original_key, is_read, batch, position, job, size)
+     VALUES (?, ?, 'saved', 'New item', 'other', ?, 0, ?, ?, ?, ?) RETURNING *`,
+  ).bind(id, owner, originalKey, (params.get("batch") ?? "").slice(0, 36) || id, Number(params.get("position")) || 0, `${id}-new`, bought?.bought_size ?? "").first<Row>();
+  if (bought) await env.DB.prepare("UPDATE checks SET item_id = ? WHERE id = ? AND owner = ?").bind(id, bought.id, owner).run();
   await start(env, row!);
   return Response.json(view(row!), { status: 201 });
 }
@@ -124,6 +128,12 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     }
     return fail(405, "Method not allowed");
   }
+
+  if (url.pathname === "/api/fit" && method === "GET") return listFit(env, owner);
+  if (url.pathname === "/api/yardsticks" && method === "PUT") return saveYardstick(request, env, owner);
+  if (url.pathname === "/api/checks" && method === "POST") return createCheck(request, env, owner);
+  const check = url.pathname.match(/^\/api\/checks\/([0-9a-f-]{36})(\/.*)?$/);
+  if (check) return checkRoute(request, env, owner, check[1], check[2] ?? "");
 
   const match = url.pathname.match(/^\/api\/items\/([0-9a-f-]{36})(?:\/(original|clean|image))?$/);
   const item = match && (await find(env, match[1], owner));

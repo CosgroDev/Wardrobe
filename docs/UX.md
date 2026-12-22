@@ -58,7 +58,20 @@ All twelve jobs from the December 2026 review are done. Treat each line as a rul
 11. **It installs like an app,** and an expired sign-in offers "Sign in again".
 12. **Focus goes to the item's name on opening and back to its tile on closing.** Finished work is announced once.
 
+## Will it fit?
+
+1. **The answer comes first,** as one sentence with a size. The table, screenshot and seller's notes stay under "Details".
+2. **No answer until the numbers are confirmed.** A misread chart could mean buying the wrong size. Confirming is one tap.
+3. **The closest measured item is chosen automatically:** same type, then same category, then most measurements in common. It can be changed.
+4. **Typed numbers save themselves,** including when the screen is closed. A width that can only be all the way round is halved, and the
+   app says so.
+5. **Measuring is only offered on things that fit well.** "How does it fit?" is one tap, and is asked once for something bought after a check.
+6. **What is bought carries its size into the wardrobe,** so it is never entered twice.
+7. **Only tops, trousers and shorts.** Say so plainly for anything else rather than guess.
+
 ## Still to find out
+
+- Whether real shop screenshots are read as well as the test charts, especially long or blurred ones.
 
 - Whether the home screen icon loads on a real iPhone, since it sits behind the sign-in.
 - Whether the shoe sizes should start nearer the owner's own before a first size is saved.

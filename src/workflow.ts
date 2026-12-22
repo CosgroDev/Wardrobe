@@ -1,4 +1,6 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
+import { ChartError, readChart } from "./chart.ts";
+import { findCheck } from "./checks.ts";
 import { GOOD_SCORE, cutOut, forReading, press, read } from "./ai.ts";
 import { parseReading, type Box, type Details } from "./garment.ts";
 import { standardName } from "./names.ts";
@@ -53,7 +55,7 @@ async function readPhoto(env: Env, job: Job): Promise<"item" | "label" | "none">
     `UPDATE items SET is_read = ?, status = ?, name = ?, type = ?, category = ?, colour = ?, pattern = ?, material = ?, brand = ?, team = ?, size = ?,
      fit = ?, description = ?, detail_box = ? WHERE id = ? AND owner = ?`,
   ).bind(found.kind === "item" ? 1 : 0, understood ? "saved" : "draft", found.kind === "label" ? "Label" : found.name,
-    found.type, found.category, found.colour, found.pattern, found.material, found.brand, found.team, found.size, found.fit, found.description,
+    found.type, found.category, found.colour, found.pattern, found.material, found.brand, found.team, found.size || item.size, found.fit, found.description,
     found.box ? JSON.stringify(found.box) : "", item.id, item.owner).run();
   return found.kind;
 }
@@ -115,4 +117,28 @@ async function makeImage(env: Env, job: Job) {
     .bind(key, kind, note, item.id, item.owner).first();
   const unused = updated ? item.previous_key : key;
   if (unused) await env.PHOTOS.delete(unused).catch((error) => console.warn("old image not deleted", String(error)));
+}
+
+/** Reads the size chart in a fit check. */
+export class CheckWorkflow extends WorkflowEntrypoint<Env, { id: string; owner: string }> {
+  async run({ payload: { id, owner } }: Readonly<WorkflowEvent<{ id: string; owner: string }>>, step: WorkflowStep) {
+    await step.do("read chart", { retries: { limit: 0, delay: 0 }, timeout: "3 minutes" }, async () => {
+      const check = await findCheck(this.env, id, owner);
+      if (!check) return;
+      try {
+        const images = await Promise.all((JSON.parse(check.images) as string[]).map(async (key) => {
+          const stored = await this.env.PHOTOS.get(key);
+          if (!stored) throw new Error("A picture is missing");
+          return stored.arrayBuffer();
+        }));
+        const { chart, type } = await readChart(this.env, images);
+        await this.env.DB.prepare("UPDATE checks SET state = 'read', chart = ?, type = ?, name = ? WHERE id = ? AND owner = ?")
+          .bind(JSON.stringify(chart), type, chart.title || type[0].toUpperCase() + type.slice(1), id, owner).run();
+      } catch (error) {
+        console.error("chart not read", id, String(error));
+        const reason = error instanceof ChartError ? error.message : "The chart could not be read. Try again, or use a sharper screenshot.";
+        await this.env.DB.prepare("UPDATE checks SET state = 'failed', error = ? WHERE id = ? AND owner = ?").bind(reason, id, owner).run();
+      }
+    });
+  }
 }

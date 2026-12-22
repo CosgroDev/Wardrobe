@@ -10,6 +10,9 @@ automatic: each item is identified, given a clean image on white, and filed by c
 - **Change image** makes a new one, switches to the real photo with its background removed, or goes back to the last image.
 - **Size, brand, fabric and fit** are read from labels. Photograph a label straight after its item and the two are
   matched up. Without a label, fit is judged from the cut and size is left blank.
+- **Will it fit?** reads a shop's size chart from a screenshot, in Chinese or English, and compares each size with clothes you have
+  marked "Fits well" and measured. You confirm the numbers once, then get a size or a "skip". It covers tops, trousers and shorts.
+  The comparison is plain arithmetic in `src/fit.ts`; AI only reads the chart.
 
 | Part | Cloudflare service |
 | --- | --- |
@@ -19,6 +22,7 @@ automatic: each item is identified, given a clean image on white, and filed by c
 | Resizing, close-ups and background removal | Images |
 | Identifying items and checking images | Workers AI, Gemma 4 26B |
 | Pressed images | AI Gateway, OpenAI GPT Image 2.6 Sunburst (backup: Workers AI, FLUX.2 klein 4B) |
+| Reading size charts | AI Gateway, Claude Sonnet 5.6 |
 | Reading and pressing in the background | Workflows |
 | Sign-in | Access |
 
@@ -29,6 +33,9 @@ Each signed-in email address has its own wardrobe. Without Access in front, the 
 Pressed images cost about $0.05 each and are paid from prepaid AI Gateway credits (AI Gateway > Credits Available > Manage).
 If credits run out, the simpler backup model is used and those items are marked "Check". Photos of clothes are sent to
 OpenAI, through Cloudflare, to make the image. Photos of labels are not.
+
+Reading a size chart costs about $0.02 from the same credits. The screenshot is sent to Anthropic through Cloudflare. Your
+measurements are never sent. Without credits, charts cannot be read, but everything already read still works.
 
 ## Develop
 

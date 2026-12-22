@@ -1,3 +1,4 @@
+import { outcomes } from "./fit.ts";
 import { ALL_TYPES, categoryOf, standardName, tidyBrand, tidyTeam } from "./names.ts";
 
 export const FITS = ["", "skinny", "slim", "regular", "relaxed", "oversized"] as const;
@@ -11,11 +12,11 @@ const LIMITS = {
 type TextField = keyof typeof LIMITS;
 const TEXT_FIELDS = Object.keys(LIMITS) as TextField[];
 
-export type Field = TextField | "type" | "category" | "fit";
+export type Field = TextField | "type" | "category" | "fit" | "fits";
 export type Details = Record<Field, string>;
 /** [top, left, bottom, right], each 0-1000. */
 export type Box = [number, number, number, number];
-export type Reading = Details & { kind: "item" | "label" | "none"; box: Box | null; badge: Box | null };
+export type Reading = Omit<Details, "fits"> & { kind: "item" | "label" | "none"; box: Box | null; badge: Box | null };
 
 const oneOf = (list: readonly string[], v: unknown): v is string => typeof v === "string" && list.includes(v);
 
@@ -40,6 +41,10 @@ export function parseEdits(input: unknown): Partial<Details> | string {
   if (body.fit !== undefined) {
     if (!oneOf(FITS, body.fit)) return "Unknown fit";
     out.fit = body.fit;
+  }
+  if (body.fits !== undefined) {
+    if (!oneOf(["", ...outcomes], body.fits)) return "Unknown answer";
+    out.fits = body.fits;
   }
   return out;
 }
@@ -132,7 +137,7 @@ export function editPrompt({ category, name }: Pick<Details, "category" | "name"
 }
 
 /** For the backup model, which sees only a small photo and needs the details spelled out. */
-export function pressedPrompt(d: Details, hasCloseUp: boolean): string {
+export function pressedPrompt(d: Omit<Details, "fits">, hasCloseUp: boolean): string {
   const facts = [d.name, d.colour, d.pattern, d.material].filter(Boolean).join(", ");
   return `Photo retouch of the exact item in image 0: ${facts}. ${d.description} ` +
     (hasCloseUp ? "Image 1 is a close-up of a detail on the same item: copy that detail exactly, at its original size and position. " : "") +

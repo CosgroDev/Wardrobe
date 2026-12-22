@@ -13,7 +13,7 @@
   ],
   "d1_databases": [{ "binding": "DB", "database_name": "wardrobe", "database_id": "c82ebbfe-9349-40ab-88d7-a3530215e02a", "migrations_dir": "migrations" }],
   "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "wardrobe-photos" }],
-  "workflows": [{ "binding": "ITEMS", "name": "wardrobe-items", "class_name": "ItemWorkflow" }],
+  "workflows": [{ "binding": "ITEMS", "name": "wardrobe-items", "class_name": "ItemWorkflow" }, { "binding": "CHECKS", "name": "wardrobe-checks", "class_name": "CheckWorkflow" }],
   "ai": { "binding": "AI" },
   // Remote in development because the local version cannot remove backgrounds.
   "images": { "binding": "IMAGES", "remote": true },

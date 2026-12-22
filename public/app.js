@@ -1,12 +1,11 @@
+import { fitGroup, fits, flushFit, itemFit, renderFit, startFit } from "/fit.js";
+import { $, SignedOut, UNDO_MS, api, el, label, memory, sendJson, showProblem, toJpeg, toast } from "/shared.js";
 import { TYPES } from "/types.js";
 
 const CATEGORIES = Object.keys(TYPES);
 const FITS = ["", "skinny", "slim", "regular", "relaxed", "oversized"];
 const FIELDS = ["name", "type", "size", "fit", "colour", "material", "brand", "team", "pattern"];
 const SEARCH_FROM = 21; // items; fewer than this are quicker to look through
-const UNDO_MS = 10_000;
-const $ = (id) => document.getElementById(id);
-const label = (c) => c && c[0].toUpperCase() + c.slice(1);
 const categoryOf = (type) => CATEGORIES.find((c) => TYPES[c].includes(type)) ?? "other";
 
 let items = [];
@@ -24,58 +23,6 @@ const run = new Set(); // items prepared since the line last cleared
 const deleting = new Map(); // id -> timer, hidden until the undo time is up
 
 /* ---------- Basics ---------- */
-
-class SignedOut extends Error {}
-
-async function api(path, options) {
-  let response;
-  try {
-    // Access answers an expired sign-in with a redirect to its login page.
-    response = await fetch(path, { ...options, redirect: "manual" });
-  } catch {
-    throw new Error("Could not reach your wardrobe. Check your connection and try again.");
-  }
-  if (response.type === "opaqueredirect" || response.status === 401) {
-    showSignIn();
-    throw new SignedOut("You have been signed out.");
-  }
-  if (response.status === 204) return null;
-  const body = await response.json().catch(() => null);
-  if (!response.ok || !body) throw new Error(body?.error ?? "Something went wrong. Please try again.");
-  return body;
-}
-
-const sendJson = (method, body) => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-
-function el(tag, props, ...children) {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
-
-/** Remembered on this device only. */
-const memory = {
-  get: (key) => { try { return localStorage.getItem(key); } catch { return null; } },
-  set: (key, value) => { try { localStorage.setItem(key, value); } catch { /* private browsing */ } },
-};
-
-function showProblem(text, action, onclick) {
-  $("problem").replaceChildren(el("p", { textContent: text }), el("button", { type: "button", textContent: action, onclick }));
-  $("problem").hidden = false;
-}
-const showSignIn = () => showProblem("You have been signed out.", "Sign in again", () => location.reload());
-
-let toastTimer = 0;
-function toast(text, undo) {
-  clearTimeout(toastTimer);
-  // Anything outside an open dialog cannot be tapped, so the message has to move into it.
-  (document.querySelector("dialog[open]") ?? document.body).append($("toast"));
-  $("toast").hidden = false;
-  $("toast").replaceChildren(el("span", { textContent: text }), ...(undo ? [el("button", {
-    type: "button", textContent: "Undo", onclick: () => { $("toast").hidden = true; undo(); },
-  })] : []));
-  toastTimer = setTimeout(() => { $("toast").hidden = true; }, undo ? UNDO_MS : 4000);
-}
 
 const working = (i) => !i.is_read || i.image_kind === "pending";
 const needsCheck = (i) => !working(i) && (i.status === "draft" || i.image_note !== "" || i.image_kind === "failed");
@@ -260,7 +207,7 @@ function renderItem() {
   const photo = showPhoto || !i.clean_url;
   $("item-name").textContent = i.name;
   $("facts").textContent = busyNow ? "Making the image. You can close this and carry on."
-    : [i.size && `Size ${i.size}`, hasFit(i.category) && i.fit && `${label(i.fit)} fit`, label(i.colour), label(i.material), i.brand,
+    : [i.size && `Size ${i.size}`, fits[i.fits], hasFit(i.category) && i.fit && `${label(i.fit)} fit`, label(i.colour), label(i.material), i.brand,
       i.pattern.toLowerCase() !== "solid" && label(i.pattern)].filter(Boolean).join(" · ");
 
   $("picture").hidden = comparing;
@@ -292,6 +239,9 @@ function renderItem() {
   }));
   $("size").hidden = askSize || flagged || busyNow;
   $("size").textContent = i.size ? "Change size" : "Add size";
+  $("fit").hidden = flagged || busyNow || !fitGroup(i.type);
+  if ($("fit").hidden) toggleFit(false);
+  if (!$("fit-panel").hidden) renderFit(i);
   $("edit").disabled = !i.is_read;
   $("change").hidden = busyNow || flagged;
   if (busyNow || flagged) toggleImageActions(false);
@@ -304,11 +254,24 @@ function toggleImageActions(open) {
   $("change").setAttribute("aria-expanded", String(open));
 }
 
+function toggleFit(open) {
+  if (!open) flushFit();
+  $("fit-panel").hidden = !open;
+  $("fit").setAttribute("aria-expanded", String(open));
+  if (!open) return;
+  renderFit(current, true);
+  $("fit-panel").scrollIntoView({ block: "nearest" });
+}
+
 function openItem(id) {
   current = items.find((i) => i.id === id);
   showPhoto = sizing = false;
   $("item-error").textContent = "";
   toggleImageActions(false);
+  // Something bought after a size check is the best time to ask how it turned out.
+  $("fit-panel").hidden = !itemFit.askAbout(current);
+  $("fit").setAttribute("aria-expanded", String(!$("fit-panel").hidden));
+  if (!$("fit-panel").hidden) renderFit(current, true);
   showForm(false);
   renderItem();
   $("item").showModal();
@@ -375,6 +338,7 @@ $("item").onkeydown = (event) => {
 $("item").onclose = () => {
   // Some browsers close a dialog on a second Escape or back gesture whatever the page says.
   if (changed()) { $("item").showModal(); askToLeave(closeItem); return; }
+  flushFit();
   const id = current?.id;
   current = null;
   document.body.append($("toast"));
@@ -419,7 +383,8 @@ $("form").elements.type.onchange = showFields;
 $("edit").onclick = () => showForm(true);
 $("size").onclick = () => { sizing = true; renderItem(); $("sizes").querySelector("button").focus(); };
 $("picture").onclick = () => { showPhoto = !showPhoto; renderItem(); };
-$("change").onclick = () => toggleImageActions($("image-actions").hidden);
+$("change").onclick = () => { toggleFit(false); toggleImageActions($("image-actions").hidden); };
+$("fit").onclick = () => { toggleImageActions(false); toggleFit($("fit-panel").hidden); };
 $("accept").onclick = () => busy($("item-error"), async () => {
   replace(await api(`/api/items/${current.id}`, sendJson("PATCH", { checked: true })));
   render();
@@ -518,24 +483,6 @@ $("tips-toggle").onclick = () => {
 $("add").onclick = () => { showTips(memory.get("tips") !== "hidden"); $("adding").showModal(); $("adding-title").focus(); };
 $("adding-close").onclick = () => $("adding").close();
 
-/** Phone photos are large and may be HEIC; the browser converts them to a sensible JPEG. */
-async function toJpeg(file) {
-  let bitmap;
-  try {
-    bitmap = await createImageBitmap(file);
-  } catch {
-    throw new Error("This browser could not open that photo. Try a JPEG or PNG.");
-  }
-  const scale = Math.min(1, 2048 / Math.max(bitmap.width, bitmap.height));
-  const canvas = el("canvas", { width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) });
-  const context = canvas.getContext("2d");
-  context.fillStyle = "#fff";
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("That photo could not be converted."))), "image/jpeg", 0.9));
-}
-
 async function upload(photos) {
   $("add").disabled = true;
   uploading = { done: 0, total: photos.length };
@@ -543,7 +490,7 @@ async function upload(photos) {
     renderStatus();
     try {
       const body = await toJpeg(photo.file);
-      items.unshift(await api(`/api/items?batch=${photo.batch}&position=${photo.position}`, { method: "POST", headers: { "content-type": "image/jpeg" }, body }));
+      items.unshift(await api(`/api/items?batch=${photo.batch}&position=${photo.position}${photo.check ? `&check=${photo.check}` : ""}`, { method: "POST", headers: { "content-type": "image/jpeg" }, body }));
       render();
     } catch (error) {
       failedUploads.push({ ...photo, reason: error.message });
@@ -579,6 +526,12 @@ $("file").onchange = $("camera").onchange = ({ target }) => {
   const batch = target === $("camera") ? cameraBatch : crypto.randomUUID();
   if (files.length) upload(files.map((file, i) => ({ file, batch, position: target === $("camera") ? cameraCount++ : i })));
 };
+
+startFit({
+  addPhoto: async (file, check) => { await upload([{ file, batch: crypto.randomUUID(), position: 0, check }]); },
+  openItem: (id) => { if (items.some((i) => i.id === id)) openItem(id); },
+  itemChanged: (item) => { replace(item); render(); if (current) renderItem(); },
+});
 
 /* ---------- Start ---------- */
 

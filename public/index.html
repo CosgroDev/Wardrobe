@@ -14,7 +14,10 @@
 <body>
   <header>
     <h1>Wardrobe</h1>
-    <button type="button" id="add" class="primary">Add photos</button>
+    <div class="row">
+      <button type="button" id="fitting-open">Will it fit?</button>
+      <button type="button" id="add" class="primary">Add photos</button>
+    </div>
   </header>
   <main>
     <p id="status" hidden></p>
@@ -72,8 +75,10 @@
       <div class="row" id="actions">
         <button type="button" id="edit" class="primary">Edit</button>
         <button type="button" id="size">Change size</button>
+        <button type="button" id="fit" aria-expanded="false" aria-controls="fit-panel">Fit</button>
         <button type="button" id="change" aria-expanded="false" aria-controls="image-actions">Change image</button>
       </div>
+      <div class="stack" id="fit-panel" hidden></div>
       <div class="stack" id="image-actions" hidden>
         <button type="button" id="redo">Make a new image <small>5–10 US cents</small></button>
         <button type="button" id="real">Use my real photo <small>free</small></button>
@@ -111,6 +116,22 @@
         </div>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="fitting" aria-labelledby="fitting-title">
+    <div class="top">
+      <h2 id="fitting-title" tabindex="-1"></h2>
+      <button type="button" id="fitting-close" aria-label="Close">✕</button>
+    </div>
+    <section id="checks" class="stack">
+      <p id="checks-intro" class="quiet"></p>
+      <label class="quiet">Link to the listing (optional) <input id="listing" type="text" inputmode="url" autocomplete="off" maxlength="2000"></label>
+      <label class="button primary">Choose screenshots<input id="screenshots" type="file" accept="image/*" multiple class="unseen"></label>
+      <p class="quiet">Reading a size chart uses about 2 US cents of credit.</p>
+      <ul id="check-list" class="tiles"></ul>
+    </section>
+    <section id="check" class="stack" hidden></section>
+    <p id="fitting-error" class="error" role="alert"></p>
   </dialog>
 </body>
 </html>
