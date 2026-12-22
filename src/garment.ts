@@ -3,8 +3,8 @@ export const CATEGORIES = [
   "dresses", "skirts", "shoes", "accessories", "other",
 ] as const;
 export const FITS = ["", "skinny", "slim", "regular", "relaxed", "oversized"] as const;
-/** Things that are never ironed: these always use the real photo, cut out. */
-export const CUTOUT_CATEGORIES = ["shoes", "accessories"];
+/** Things that are tidied up rather than ironed flat. The backup image model is no good at these. */
+export const NOT_IRONED = ["shoes", "accessories"];
 
 const LIMITS = {
   name: 100, colour: 60, pattern: 100, material: 60, brand: 60, size: 30, description: 1000,
@@ -96,13 +96,26 @@ export function cropFor(box: Box | null, width: number, height: number) {
   };
 }
 
-/** For the main model, which sees the photo well enough that describing the item in words only misleads it. */
-export function editPrompt(corrections = ""): string {
-  return "Edit this photo into a product catalogue image of the exact same item of clothing. Remove the background, " +
-    "lay the item flat, front-facing and symmetrical, freshly ironed with no creases, the whole item visible and centred " +
-    "with a clear margin on every side, on a pure white background with soft even light. " +
-    "This must be recognisably the same physical item: keep the exact type, cut, sleeve or leg length, colours, pattern scale " +
-    "and spacing, fabric texture, stitching, buttons, pockets, patches, logos, lettering, labels, fading, wear and rips, " +
+/** For the main model, which sees the photo well enough that describing clothes in words only misleads it. */
+export function editPrompt({ category, name }: Pick<Details, "category" | "name">, corrections = ""): string {
+  let subject = "item of clothing";
+  let pose = "Remove the background, lay the item flat, front-facing and symmetrical, freshly ironed with no creases";
+  if (category === "shoes") {
+    subject = "footwear";
+    pose = "Show only the main shoe, or both if the photo clearly shows the pair together. Take it off the foot: remove every leg, " +
+      "foot, sock, hand and other object, and show the empty opening and inner lining where the foot was. Stand it upright and level " +
+      "on its sole in a side view, showing the side that is most visible in the photo, clean and in good shape with the laces neat";
+  } else if (category === "accessories") {
+    // The photo often holds other things too, such as a bag behind a hat, so say which one is meant.
+    subject = `accessory (${name})`;
+    pose = "Show only that accessory: remove every hand, person, bag and other object, and complete any part they were covering to match " +
+      "the rest. Show it upright and level, clean and in its natural shape. A hat or cap is empty, facing the front and turned very " +
+      "slightly to the side, with its crown rounded and its brim level";
+  }
+  return `Edit this photo into a product catalogue image of the exact same ${subject}. ${pose}, the whole item visible, large and ` +
+    "centred with a clear margin on every side, on a pure white background with soft even light. " +
+    "This must be recognisably the same physical item: keep the exact type, cut, shape, sleeve or leg length, colours, pattern scale " +
+    "and spacing, fabric texture, stitching, buttons, pockets, patches, panels, logos, lettering, labels, fading, wear and rips, " +
     "each with the same count, side, size and position. Do not add anything that is not visible in the photo: no extra rips, " +
     "labels, logos or pockets. Correct for dim or tinted lighting. No hanger, no mannequin, no person." +
     (corrections ? ` An earlier attempt had these mistakes, avoid them: ${corrections}` : "");

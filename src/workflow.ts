@@ -1,6 +1,6 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
-import { GOOD_SCORE, cutOut, forVision, press, read } from "./ai.ts";
-import { CUTOUT_CATEGORIES, parseReading, type Box, type Details } from "./garment.ts";
+import { GOOD_SCORE, cutOut, forReading, press, read } from "./ai.ts";
+import { parseReading, type Box, type Details } from "./garment.ts";
 import { WENT_WRONG, find, giveUp, remove, type Row } from "./items.ts";
 
 export type Job = { id: string; owner: string; edits?: Partial<Details>; real?: boolean };
@@ -38,7 +38,7 @@ async function readPhoto(env: Env, job: Job): Promise<"item" | "label" | "none">
   if (!item) return "none"; // deleted meanwhile
   if (item.is_read) return "item";
   let understood = true;
-  const found = await read(env, await forVision(env, await original(env, item))).catch((error) => {
+  const found = await read(env, await forReading(env, await original(env, item))).catch((error) => {
     console.error("read failed", item.id, String(error));
     understood = false;
     return parseReading(null);
@@ -90,7 +90,7 @@ async function makeImage(env: Env, job: Job) {
   let image: ArrayBuffer | Uint8Array | null = null;
   let kind: Row["image_kind"] = "failed";
   let note = "";
-  if (!job.real && !CUTOUT_CATEGORIES.includes(details.category)) {
+  if (!job.real) {
     const best = await press(env, photo, details, item.detail_box ? (JSON.parse(item.detail_box) as Box) : null).catch((error) => {
       console.error("press failed", item.id, String(error));
       return null;
@@ -104,6 +104,7 @@ async function makeImage(env: Env, job: Job) {
   if (!image) {
     image = await cutOut(env, photo);
     kind = "cutout";
+    if (!job.real) note = "The wardrobe image could not be made, so this is your real photo. Try “Redo image”.";
   }
   const key = `${item.id}/clean/${crypto.randomUUID()}`;
   await env.PHOTOS.put(key, image, { httpMetadata: { contentType: "image/jpeg" } });

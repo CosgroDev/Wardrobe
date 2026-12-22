@@ -5,7 +5,8 @@ automatic: each item is described, given a clean image on white, and filed by ca
 
 - **Clothes** get an "ironed" AI image, which a second AI compares with the photo. If it does not match well, it is
   made once more with the mistakes pointed out, and if still not right the item is marked "Check".
-- **Shoes and accessories** use the real photo with the background removed. Any item can be switched to this.
+- **Shoes and accessories** are shown by themselves, without the foot, hand or anything else in the photo.
+- **Use real photo** switches any item to the original with its background removed.
 - **Size, brand, fabric and fit** are read from labels. Photograph a label straight after its item and the two are
   matched up. Without a label, fit is judged from the cut and size is left blank.
 
@@ -26,7 +27,7 @@ Each signed-in email address has its own wardrobe. Without Access in front, the 
 
 Pressed images cost about $0.05 each and are paid from prepaid AI Gateway credits (AI Gateway > Credits Available > Manage).
 If credits run out, the simpler backup model is used and those items are marked "Check". Photos of clothes are sent to
-OpenAI, through Cloudflare, to make the image. Photos of shoes, accessories and labels are not.
+OpenAI, through Cloudflare, to make the image. Photos of labels are not.
 
 ## Develop
 

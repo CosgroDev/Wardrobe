@@ -73,6 +73,11 @@ test("an item running off the frame is spotted", () => {
 test("prompts carry the description, close-up and corrections", () => {
   const p = pressedPrompt(parseReading({ name: "Mustard tee", description: "Short-sleeved." }), true);
   assert.match(p, /Mustard tee\. Short-sleeved\. Image 1 is a close-up/);
-  assert.match(editPrompt("Logo missing."), /avoid them: Logo missing\./);
-  assert.doesNotMatch(editPrompt(), /earlier attempt/);
+  const shirt = { category: "shirts", name: "Shirt" };
+  assert.match(editPrompt(shirt, "Logo missing."), /avoid them: Logo missing\./);
+  assert.doesNotMatch(editPrompt(shirt), /earlier attempt/);
+  assert.match(editPrompt(shirt), /freshly ironed/);
+  assert.match(editPrompt({ category: "shoes", name: "Boots" }), /remove every leg/);
+  assert.match(editPrompt({ category: "accessories", name: "Green cap" }), /accessory \(Green cap\)/);
+  assert.doesNotMatch(editPrompt({ category: "shoes", name: "Boots" }), /ironed/);
 });

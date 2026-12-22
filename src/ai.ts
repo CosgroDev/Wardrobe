@@ -1,4 +1,4 @@
-import { CATEGORIES, FITS, cropFor, editPrompt, parseReading, pressedPrompt, touchesEdge, type Box, type Details, type Reading } from "./garment.ts";
+import { CATEGORIES, FITS, NOT_IRONED, cropFor, editPrompt, parseReading, pressedPrompt, touchesEdge, type Box, type Details, type Reading } from "./garment.ts";
 
 const VISION_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 /** Paid from prepaid AI Gateway credits. Far more faithful than the backup. */
@@ -19,6 +19,8 @@ async function jpeg(env: Env, image: Bytes, transform: ImageTransform): Promise<
 
 /** Throws if the file is not a readable image. */
 export const forVision = (env: Env, photo: Bytes) => jpeg(env, photo, { width: 1024, height: 1024, fit: "scale-down" });
+/** Larger, so that small lettering such as a club badge can be read. */
+export const forReading = (env: Env, photo: Bytes) => jpeg(env, photo, { width: 2048, height: 2048, fit: "scale-down" });
 
 async function look(env: Env, prompt: string, images: Bytes[], properties: Record<string, unknown>): Promise<unknown> {
   const reply = (await env.AI.run(VISION_MODEL as any, {
@@ -56,6 +58,7 @@ export async function read(env: Env, photo: Bytes): Promise<Reading> {
     "name: short, in sentence case. colour: specific, such as navy rather than blue, allowing for dim lighting. " +
     "description: two or three precise sentences covering sleeve or leg length, neckline or closure, every colour, " +
     "the stripe, check or motif layout, and where each logo, rip, patch or pocket sits. " +
+    "In every field, name a team, club or model only if you can read its name in the photo, spelt as printed; otherwise just say football crest or similar. " +
     "legible_text: copy out every word and number you can actually read in the photo, or an empty string. " +
     "fibre_content: the fibre percentages if printed on a label, such as '98% cotton, 2% elastane', otherwise an empty string. " +
     "material: the likeliest main fabric of the item. " +
@@ -103,13 +106,14 @@ async function generate(env: Env, prompt: string, photo: Bytes): Promise<Uint8Ar
 type Attempt = { image: Uint8Array<ArrayBuffer>; score: number; differences: string };
 
 /** Compares one attempt with the photo. One pair per request: given several at once the model mixes them up. */
-async function check(env: Env, photo: Bytes, image: Uint8Array<ArrayBuffer>): Promise<Attempt> {
+async function check(env: Env, details: Details, photo: Bytes, image: Uint8Array<ArrayBuffer>): Promise<Attempt> {
   const [reply, pixels] = await Promise.all([
     look(env,
-      "The first image is a photo of a real item of clothing. The second is an attempt to show the same item ironed on a white background. " +
+      `The first image is a photo of a real item (${details.name}). The second is an attempt to show the same item clean and neat, by itself, on a white background. ` +
       "details_in_photo: list the distinctive details in the first image (logos, text, labels, rips, patches, pockets, stripes) with their count and side. " +
       "differences: check each one in the second image and list any missing, added, duplicated, blank or altered. " +
-      "Ignore creases, lighting, background and pose. " +
+      "Ignore creases, lighting, background, pose and viewing angle, and anything in the first image that is not the item, such as people, socks and bags. " +
+      "If a person, sock, hand or other object is still in the second image, score 3 at most. " +
       "score 0-10: 10 indistinguishable, 7 tiny differences only, 4 one noticeable detail missing, added or wrong, 0 a different item.",
       [photo, image], { details_in_photo: text, differences: text, score: { type: "integer" } }),
     open(env, image).transform({ width: 64, height: 64, fit: "squeeze" }).output({ format: "rgba" })
@@ -134,9 +138,9 @@ export async function press(env: Env, original: Bytes, details: Details, box: Bo
   let best: Attempt | null = null;
   for (let round = 0; round < 2; round++) {
     try {
-      const image = await generate(env, editPrompt(best?.differences), large);
+      const image = await generate(env, editPrompt(details, best?.differences), large);
       // If only the checker fails, keep the image but ask the user to look at it.
-      const attempt = await check(env, photo, image).catch((error): Attempt => {
+      const attempt = await check(env, details, photo, image).catch((error): Attempt => {
         console.warn("check failed", String(error));
         return { image, score: GOOD_SCORE - 1, differences: "It could not be checked automatically." };
       });
@@ -149,6 +153,7 @@ export async function press(env: Env, original: Bytes, details: Details, box: Bo
     }
   }
   if (best) return best;
+  if (NOT_IRONED.includes(details.category)) return null;
   const backup = await pressBackup(env, original, photo, details, box);
   return backup && { ...backup, score: Math.min(backup.score, GOOD_SCORE - 1), differences: `The better image model was unavailable, so a simpler one was used. ${backup.differences}` };
 }
@@ -164,7 +169,7 @@ async function pressBackup(env: Env, original: Bytes, photo: Bytes, details: Det
   ]);
   const prompt = pressedPrompt(details, crop !== null);
   const results = await Promise.allSettled(Array.from({ length: BACKUP_ATTEMPTS }, async () =>
-    check(env, photo, await generateBackup(env, prompt, references))));
+    check(env, details, photo, await generateBackup(env, prompt, references))));
   let best: Attempt | null = null;
   for (const result of results) {
     if (result.status === "rejected") console.warn("backup attempt failed", String(result.reason));
