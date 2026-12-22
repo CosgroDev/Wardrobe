@@ -1,33 +1,14 @@
 import { signedInEmail } from "./auth.ts";
 import { checkRoute, createCheck, findCheck, listFit, saveYardstick } from "./checks.ts";
 import { parseEdits, type Details } from "./garment.ts";
-import { WENT_WRONG, find, giveUp, giveUpOnDead, remove, restore, type Row } from "./items.ts";
+import { add, find, giveUpOnDead, remove, restore, start, view, type Row } from "./items.ts";
 import { standardName } from "./names.ts";
 import { page } from "./pages.ts";
-import type { Job } from "./workflow.ts";
 export { CheckWorkflow, ItemWorkflow } from "./workflow.ts";
 
 const MAX_UPLOAD = 10 * 1024 * 1024;
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
-
-const view = ({ owner, original_key, clean_key, previous_key, detail_box, batch, position, job, ...item }: Row) => ({
-  ...item,
-  can_restore: previous_key !== null,
-  original_url: `/api/items/${item.id}/original`,
-  // The key changes with each regeneration, so it doubles as a cache-buster.
-  clean_url: clean_key && `/api/items/${item.id}/clean?v=${clean_key.split("/").pop()}`,
-});
-
-/** Starts the background job already recorded on the item. */
-async function start(env: Env, item: Row, options: Partial<Job> = {}) {
-  try {
-    await env.ITEMS.create({ id: item.job, params: { ...options, id: item.id, owner: item.owner } });
-  } catch (error) {
-    await giveUp(env, item, WENT_WRONG);
-    throw error;
-  }
-}
 
 async function create(request: Request, env: Env, owner: string) {
   const type = request.headers.get("content-type") ?? "";
@@ -46,16 +27,11 @@ async function create(request: Request, env: Env, owner: string) {
   const params = new URL(request.url).searchParams;
   // Something bought after a fit check arrives with its size already known.
   const bought = params.get("check") ? await findCheck(env, params.get("check")!, owner) : null;
-  const id = crypto.randomUUID();
-  const originalKey = `${id}/original`;
-  await env.PHOTOS.put(originalKey, photo, { httpMetadata: { contentType: type } });
-  const row = await env.DB.prepare(
-    `INSERT INTO items (id, owner, status, name, category, original_key, is_read, batch, position, job, size)
-     VALUES (?, ?, 'saved', 'New item', 'other', ?, 0, ?, ?, ?, ?) RETURNING *`,
-  ).bind(id, owner, originalKey, (params.get("batch") ?? "").slice(0, 36) || id, Number(params.get("position")) || 0, `${id}-new`, bought?.bought_size ?? "").first<Row>();
-  if (bought) await env.DB.prepare("UPDATE checks SET item_id = ? WHERE id = ? AND owner = ?").bind(id, bought.id, owner).run();
-  await start(env, row!);
-  return Response.json(view(row!), { status: 201 });
+  const row = await add(env, owner, photo, type, {
+    batch: (params.get("batch") ?? "").slice(0, 36), position: Number(params.get("position")) || 0, size: bought?.bought_size, shop: bought !== null && params.get("shop") === "1",
+  });
+  if (bought) await env.DB.prepare("UPDATE checks SET item_id = ? WHERE id = ? AND owner = ?").bind(row.id, bought.id, owner).run();
+  return Response.json(view(row), { status: 201 });
 }
 
 async function save(request: Request, env: Env, item: Row) {

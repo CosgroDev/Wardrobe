@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { closest, groupOf, guessType, normaliseModelChart, tidyMeasures, verdictFor, type Yardstick } from "../src/fit.ts";
+import { closest, groupOf, guessType, normaliseModelChart, similar, tidyMeasures, verdictFor, type Yardstick } from "../src/fit.ts";
 
 const chart = (keys: string[], rows: [string, ...number[]][]) => normaliseModelChart({
   unit: "cm", notes: [], warnings: [],
@@ -50,4 +50,12 @@ test("only tops, trousers and shorts can be checked", () => {
   assert.equal(groupOf("jacket"), "top");
   assert.equal(groupOf("shorts"), "bottom");
   for (const type of ["trainers", "cap", "dress", "item", ""]) assert.equal(groupOf(type), null);
+});
+
+test("similar things already owned are found by type and colour together", () => {
+  const own = (id: string, type: string, colour: string) => ({ id, type, colour });
+  const items = [own("blue", "hoodie", "blue"), own("sweat", "sweatshirt", "black and white"), own("same", "hoodie", "black"), own("cap", "cap", "black"), own("tee", "T-shirt", "black")];
+  assert.deepEqual(similar({ type: "hoodie", colour: "black" }, items).map((i) => i.id), ["same", "sweat"]);
+  assert.deepEqual(similar({ type: "hoodie", colour: "navy" }, items).map((i) => i.id), ["blue"]);
+  assert.deepEqual(similar({ type: "hoodie", colour: "" }, items), []); // the screenshots did not show the item
 });

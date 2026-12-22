@@ -110,7 +110,7 @@ function renderList() {
   $("checks").hidden = false;
   $("check").hidden = true;
   $("checks-intro").textContent = data.yardsticks.length
-    ? "Add a screenshot of the shop’s size chart. It can be in Chinese."
+    ? "Add screenshots of the size chart and the item itself. They can be in Chinese."
     : "First, open something in your wardrobe that fits you well. Tap Fit, then “Fits well”, and add its measurements.";
   $("check-list").replaceChildren(...data.checks.map((c) => {
     const text = badge(c);
@@ -118,7 +118,7 @@ function renderList() {
   }));
   [...$("check-list").querySelectorAll("button")].forEach((b, i) => {
     const c = data.checks[i];
-    b.append(el("img", { src: c.images[0] ?? "/icon-180.png", alt: "", loading: "lazy" }), ...(badge(c) ? [el("span", { className: "badge", textContent: badge(c) })] : []));
+    b.append(el("img", { src: c.picture || c.images[0] || "/icon-180.png", alt: "", loading: "lazy" }), ...(badge(c) ? [el("span", { className: "badge", textContent: badge(c) })] : []));
   });
 }
 
@@ -179,8 +179,10 @@ function renderCheck() {
   let parts;
   if (c.state === "reading") parts = [pictures, el("p", { textContent: "Reading the size chart. You can close this." }), el("div", { className: "row" }, back)];
   else if (c.state === "failed") parts = [pictures, el("p", { textContent: c.error }), el("div", { className: "row" }, again, remove, back)];
+  // A second reading that failed leaves the first one in place.
   else if (!c.confirmed || editing) parts = numbers(c, pictures, [again, remove, back]);
   else parts = answer(c, pictures, [...link, remove, back]);
+  if (c.state === "read" && c.error) parts.unshift(el("p", { className: "error", textContent: `${c.error} Your earlier numbers are still here.` }));
   $("check").replaceChildren(...parts);
 }
 
@@ -228,11 +230,52 @@ function numbers(c, pictures, more) {
     ...chart.warnings.map((w) => quiet(w)), el("div", { className: "scroll" }, table), el("div", { className: "row" }, yes, fix, ...more)];
 }
 
+/** Pictures of what is already owned and much like this. They say it better than words, so there are no names on them. */
+function alreadyOwned(c) {
+  const owned = c.similar.map((id) => app.find(id)).filter(Boolean);
+  if (!owned.length) return [];
+  const tiles = owned.slice(0, 3).map((item) => el("li", {}, button("", () => { $("fitting").close(); app.openItem(item.id); }, { title: item.name, ariaLabel: `${item.name}, open` })));
+  tiles.forEach((tile, i) => tile.firstChild.append(el("img", { src: owned[i].clean_url ?? owned[i].original_url, alt: "" })));
+  return [el("p", { className: "strong", textContent: owned.length > 1 ? `You already own ${owned.length} like this.` : "You already own something like this." }),
+    el("ul", { className: "tiles few" }, ...tiles)];
+}
+
+/** Puts something bought in the wardrobe: from the shop's picture if there is one, else from a picture the person adds. */
+function intoWardrobe(c) {
+  const choose = (text, shop, className = "button") => {
+    const file = el("input", { type: "file", accept: "image/*", className: "unseen", onchange: async () => {
+      const [chosen] = file.files;
+      if (!chosen) return;
+      $("fitting").close();
+      await app.addPhoto(chosen, c.id, shop);
+      load().catch(() => {});
+    } });
+    return el("label", { className, textContent: text }, file);
+  };
+  const price = quiet("The size is filled in for you. Uses about 5 to 10 US cents.");
+  if (!c.picture) return [el("div", { className: "row" }, choose("Add the shop’s picture", true, "button primary"), choose("Add my own photo", false)), price];
+  const add = button("Add to your wardrobe", async () => {
+    add.disabled = true;
+    $("fitting-error").textContent = "";
+    try {
+      const item = await api(`/api/checks/${c.id}/item`, { method: "POST" });
+      changes++;
+      c.item_id = item.id;
+      app.itemAdded(item);
+      $("fitting").close();
+      toast("Added to your wardrobe");
+    } catch (error) { $("fitting-error").textContent = error.message; add.disabled = false; }
+  }, { className: "primary" });
+  return [el("img", { className: "sale", src: c.picture, alt: "The shop’s picture" }),
+    el("div", { className: "row" }, add, choose("Another shop picture", true), choose("My own photo", false)), price];
+}
+
 function answer(c, pictures, more) {
   const v = c.verdict;
-  const parts = [el("p", { className: "answer", textContent: v.headline }), ...v.reasons.map((text) => quiet(text))];
+  const bought = c.status === "bought";
+  const comparison = v.reasons.map((text) => quiet(text));
   const list = data.yardsticks.filter((y) => fitGroup(y.type) === fitGroup(c.type));
-  if (!list.length) parts.push(quiet("Open one in your wardrobe, tap Fit, then “Fits well”, and add its measurements. The answer then appears here, at no cost."));
+  if (!list.length) comparison.push(quiet("Open one in your wardrobe, tap Fit, then “Fits well”, and add its measurements. The answer then appears here, at no cost."));
   else {
     const against = el("select", {}, ...list.map((y) => el("option", { value: y.id, textContent: y.name })));
     against.value = c.yardstick_id ?? list[0].id;
@@ -240,34 +283,31 @@ function answer(c, pictures, more) {
     const pref = el("select", {}, ...Object.entries(PREFS).map(([value, textContent]) => el("option", { value, textContent })));
     pref.value = c.pref;
     pref.onchange = () => change({ pref: pref.value });
-    parts.push(el("div", { className: "fields" }, el("label", { textContent: "Compared with" }, against), el("label", { textContent: "I want" }, pref)));
+    comparison.push(el("div", { className: "fields" }, el("label", { textContent: "Compared with" }, against), el("label", { textContent: "I want" }, pref)));
   }
 
-  if (c.status === "bought") {
-    parts.push(el("p", { textContent: `You bought ${c.bought_size ? `size ${c.bought_size}` : "this"}.` }));
+  const parts = [];
+  if (bought) {
+    // The decision is made, so what is left to do comes first and the comparison moves under "Details".
+    parts.push(el("p", { className: "answer", textContent: `You bought ${c.bought_size ? `size ${c.bought_size}` : "this"}.` }));
     if (c.item_id) parts.push(el("div", { className: "row" }, button("See it in your wardrobe", () => { const id = c.item_id; $("fitting").close(); app.openItem(id); }, { className: "primary" })));
     else {
-      const file = el("input", { type: "file", accept: "image/*", className: "unseen", onchange: async () => {
-        const [chosen] = file.files;
-        if (!chosen) return;
-        $("fitting").close();
-        await app.addPhoto(chosen, c.id);
-        load();
-      } });
-      parts.push(el("label", { className: "button primary", textContent: "Add its photo to your wardrobe" }, file), quiet("The size is filled in for you. Uses about 5 to 10 US cents."));
+      parts.push(...intoWardrobe(c));
+      more = [button("I didn’t buy it", () => change({ status: "considering", bought_size: "" })), ...more];
     }
   } else {
+    const [reasons, choices] = [comparison.slice(0, -1), comparison.slice(-1)];
     const sizes = el("div", { className: "sizes", hidden: true }, ...c.chart.rows.map((row) => {
       const b = button(row.size, () => change({ status: "bought", bought_size: row.size }));
       b.setAttribute("aria-pressed", String(row.size === v.size));
       return b;
     }));
-    parts.push(el("div", { className: "row" },
+    parts.push(el("p", { className: "answer", textContent: v.headline }), ...reasons, ...alreadyOwned(c), ...choices, el("div", { className: "row" },
       button("I bought it", () => { sizes.hidden = false; sizes.querySelector("button").focus(); }, { className: "primary" }),
       c.status === "skipped" ? button("Thinking about it again", () => change({ status: "considering" })) : button("Not buying", () => change({ status: "skipped" }))), sizes);
   }
 
-  const details = el("details", {}, el("summary", { textContent: "Details" }), pictures);
+  const details = el("details", {}, el("summary", { textContent: "Details" }), ...(bought ? comparison : []), pictures);
   if (v.sizes.length && v.keys.length) {
     const aim = Object.fromEntries(v.sizes.flatMap((s) => s.comparisons.map((x) => [x.key, x.target])));
     details.append(el("div", { className: "scroll" }, el("table", {},

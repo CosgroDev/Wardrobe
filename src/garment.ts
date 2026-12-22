@@ -111,8 +111,25 @@ export function cropFor(box: Box | null, width: number, height: number) {
   };
 }
 
+/** The part of a shop's screenshot that shows the item, in pixels, with a little room round it. Null if it is too small to be of use. */
+export function shopCrop(picture: unknown, width: number, height: number) {
+  const p = (picture ?? {}) as Record<string, unknown>;
+  const box = parseBox([p.top, p.left, p.bottom, p.right]);
+  if (!box) return null;
+  const [top, left, bottom, right] = box;
+  const room = 0.08 * Math.max(((right - left) / 1000) * width, ((bottom - top) / 1000) * height);
+  const x = Math.max(0, Math.round((left / 1000) * width - room));
+  const y = Math.max(0, Math.round((top / 1000) * height - room));
+  const crop = {
+    left: x, top: y,
+    width: Math.min(width, Math.round((right / 1000) * width + room)) - x,
+    height: Math.min(height, Math.round((bottom / 1000) * height + room)) - y,
+  };
+  return Math.min(crop.width, crop.height) < 150 ? null : crop;
+}
+
 /** For the main model, which sees the photo well enough that describing clothes in words only misleads it. */
-export function editPrompt({ category, name }: Pick<Details, "category" | "name">, corrections = ""): string {
+export function editPrompt({ category, name }: Pick<Details, "category" | "name">, corrections = "", shop = false): string {
   let subject = "item of clothing";
   let pose = "Remove the background, lay the item flat, front-facing and symmetrical, freshly ironed with no creases";
   if (category === "shoes") {
@@ -133,6 +150,8 @@ export function editPrompt({ category, name }: Pick<Details, "category" | "name"
     "and spacing, fabric texture, stitching, buttons, pockets, patches, panels, logos, lettering, labels, fading, wear and rips, " +
     "each with the same count, side, size and position. Do not add anything that is not visible in the photo: no extra rips, " +
     "labels, logos or pockets. Correct for dim or tinted lighting. No hanger, no mannequin, no person." +
+    (shop ? " The photo is from a shop's listing: leave out everything laid over it, such as shop logos, banners, prices, watermarks, stickers and " +
+      "inset pictures, and complete whatever they covered to match the rest. Keep logos and lettering that are part of the garment." : "") +
     (corrections ? ` An earlier attempt had these mistakes, avoid them: ${corrections}` : "");
 }
 

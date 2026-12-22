@@ -1,4 +1,5 @@
 import type { Details } from "./garment.ts";
+import type { Job } from "./workflow.ts";
 
 export type Row = Details & {
   id: string; owner: string; status: "draft" | "saved";
@@ -9,6 +10,41 @@ export type Row = Details & {
 
 export const find = (env: Env, id: string, owner: string) =>
   env.DB.prepare("SELECT * FROM items WHERE id = ? AND owner = ?").bind(id, owner).first<Row>();
+
+/** Where a photo is stored says where it came from. */
+export const fromShop = (item: Row) => item.original_key.endsWith("/shop");
+
+export const view = ({ owner, original_key, clean_key, previous_key, detail_box, batch, position, job, ...item }: Row) => ({
+  ...item,
+  can_restore: previous_key !== null,
+  from_shop: original_key.endsWith("/shop"),
+  original_url: `/api/items/${item.id}/original`,
+  // The key changes with each regeneration, so it doubles as a cache-buster.
+  clean_url: clean_key && `/api/items/${item.id}/clean?v=${clean_key.split("/").pop()}`,
+});
+
+/** Starts the background job already recorded on the item. */
+export async function start(env: Env, item: Row, options: Partial<Job> = {}) {
+  try {
+    await env.ITEMS.create({ id: item.job, params: { ...options, id: item.id, owner: item.owner } });
+  } catch (error) {
+    await giveUp(env, item, WENT_WRONG);
+    throw error;
+  }
+}
+
+/** Stores a picture as a new item and starts reading it and making its image. */
+export async function add(env: Env, owner: string, picture: ArrayBuffer, contentType: string,
+  { id = crypto.randomUUID() as string, shop = false, batch = "", position = 0, size = "" } = {}): Promise<Row> {
+  const key = `${id}/${shop ? "shop" : "original"}`;
+  await env.PHOTOS.put(key, picture, { httpMetadata: { contentType } });
+  const row = await env.DB.prepare(
+    `INSERT INTO items (id, owner, status, name, category, original_key, is_read, batch, position, job, size)
+     VALUES (?, ?, 'saved', 'New item', 'other', ?, 0, ?, ?, ?, ?) RETURNING *`,
+  ).bind(id, owner, key, batch || id, position, `${id}-new`, size).first<Row>();
+  await start(env, row!);
+  return row!;
+}
 
 export async function remove(env: Env, item: Row) {
   await env.DB.batch([

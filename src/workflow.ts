@@ -1,10 +1,10 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { ChartError, readChart } from "./chart.ts";
-import { findCheck } from "./checks.ts";
-import { GOOD_SCORE, cutOut, forReading, press, read } from "./ai.ts";
+import { findCheck, notRead } from "./checks.ts";
+import { GOOD_SCORE, cropShop, cutOut, forReading, press, read } from "./ai.ts";
 import { parseReading, type Box, type Details } from "./garment.ts";
 import { standardName } from "./names.ts";
-import { WENT_WRONG, find, giveUp, remove, type Row } from "./items.ts";
+import { WENT_WRONG, find, fromShop, giveUp, remove, type Row } from "./items.ts";
 
 export type Job = { id: string; owner: string; edits?: Partial<Details>; real?: boolean };
 
@@ -41,7 +41,7 @@ async function readPhoto(env: Env, job: Job): Promise<"item" | "label" | "none">
   if (!item) return "none"; // deleted meanwhile
   if (item.is_read) return "item";
   let understood = true;
-  const found = await read(env, await forReading(env, await original(env, item))).catch((error) => {
+  const found = await read(env, await forReading(env, await original(env, item)), fromShop(item)).catch((error) => {
     console.error("read failed", item.id, String(error));
     understood = false;
     return parseReading(null);
@@ -55,7 +55,7 @@ async function readPhoto(env: Env, job: Job): Promise<"item" | "label" | "none">
     `UPDATE items SET is_read = ?, status = ?, name = ?, type = ?, category = ?, colour = ?, pattern = ?, material = ?, brand = ?, team = ?, size = ?,
      fit = ?, description = ?, detail_box = ? WHERE id = ? AND owner = ?`,
   ).bind(found.kind === "item" ? 1 : 0, understood ? "saved" : "draft", found.kind === "label" ? "Label" : found.name,
-    found.type, found.category, found.colour, found.pattern, found.material, found.brand, found.team, found.size || item.size, found.fit, found.description,
+    found.type, found.category, found.colour, found.pattern, found.material, found.brand, found.team, item.size || found.size, found.fit, found.description,
     found.box ? JSON.stringify(found.box) : "", item.id, item.owner).run();
   return found.kind;
 }
@@ -96,7 +96,7 @@ async function makeImage(env: Env, job: Job) {
   let kind: Row["image_kind"] = "failed";
   let note = "";
   if (!job.real) {
-    const best = await press(env, photo, details, item.detail_box ? (JSON.parse(item.detail_box) as Box) : null).catch((error) => {
+    const best = await press(env, photo, details, item.detail_box ? (JSON.parse(item.detail_box) as Box) : null, fromShop(item)).catch((error) => {
       console.error("press failed", item.id, String(error));
       return null;
     });
@@ -109,7 +109,7 @@ async function makeImage(env: Env, job: Job) {
   if (!image) {
     image = await cutOut(env, photo);
     kind = "cutout";
-    if (!job.real) note = "The wardrobe image could not be made, so your real photo is shown.";
+    if (!job.real) note = `The wardrobe image could not be made, so ${fromShop(item) ? "the shop's picture" : "your real photo"} is shown.`;
   }
   const key = `${item.id}/${kind}/${crypto.randomUUID()}`;
   await env.PHOTOS.put(key, image, { httpMetadata: { contentType: "image/jpeg" } });
@@ -131,13 +131,23 @@ export class CheckWorkflow extends WorkflowEntrypoint<Env, { id: string; owner: 
           if (!stored) throw new Error("A picture is missing");
           return stored.arrayBuffer();
         }));
-        const { chart, type } = await readChart(this.env, images);
-        await this.env.DB.prepare("UPDATE checks SET state = 'read', chart = ?, type = ?, name = ? WHERE id = ? AND owner = ?")
-          .bind(JSON.stringify(chart), type, chart.title || type[0].toUpperCase() + type.slice(1), id, owner).run();
+        const { chart, type, colour, picture } = await readChart(this.env, images);
+        const crop = picture && (await cropShop(this.env, images[picture.image - 1], picture).catch((error) => {
+          console.warn("picture not cropped", id, String(error)); // the chart matters more
+          return null;
+        }));
+        const key = crop ? `checks/${id}/${crypto.randomUUID()}` : "";
+        if (crop) await this.env.PHOTOS.put(key, crop, { httpMetadata: { contentType: "image/jpeg" } });
+        const saved = await this.env.DB.prepare(
+          "UPDATE checks SET state = 'read', confirmed = 0, chart = ?, type = ?, name = ?, colour = ?, picture = ? WHERE id = ? AND owner = ? RETURNING id",
+        ).bind(JSON.stringify(chart), type, chart.title || type[0].toUpperCase() + type.slice(1), colour, key, id, owner).first();
+        // Clears up the picture this one replaces, or this one if the check was deleted meanwhile.
+        const unused = saved ? check.picture : key;
+        if (unused && !check.images.includes(unused)) await this.env.PHOTOS.delete(unused);
       } catch (error) {
         console.error("chart not read", id, String(error));
         const reason = error instanceof ChartError ? error.message : "The chart could not be read. Try again, or use a sharper screenshot.";
-        await this.env.DB.prepare("UPDATE checks SET state = 'failed', error = ? WHERE id = ? AND owner = ?").bind(reason, id, owner).run();
+        await notRead(this.env, id, owner, reason);
       }
     });
   }

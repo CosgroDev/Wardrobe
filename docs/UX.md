@@ -66,11 +66,17 @@ All twelve jobs from the December 2026 review are done. Treat each line as a rul
 4. **Typed numbers save themselves,** including when the screen is closed. A width that can only be all the way round is halved, and the
    app says so.
 5. **Measuring is only offered on things that fit well.** "How does it fit?" is one tap, and is asked once for something bought after a check.
-6. **What is bought carries its size into the wardrobe,** so it is never entered twice.
-7. **Only tops, trousers and shorts.** Say so plainly for anything else rather than guess.
+6. **What is bought goes into the wardrobe in one tap,** from the shop's picture and with its size. Once bought, that button comes first and
+   the comparison moves under "Details". "I didn't buy it" undoes an accidental tap.
+7. **"You already own something like this" shows pictures, not names,** and only when both type and colour are known to match. It informs; it
+   never changes the answer.
+8. **Say which picture is shown.** One from a shop is "the shop's picture", never "your photo".
+9. **A failed second reading keeps the first one's numbers.**
+10. **Only tops, trousers and shorts.** Say so plainly for anything else rather than guess.
 
 ## Still to find out
 
+- Whether pictures of someone wearing the item, or showing several colours, give a good wardrobe image. Only one shop picture has been tried.
 - Whether real shop screenshots are read as well as the test charts, especially long or blurred ones.
 
 - Whether the home screen icon loads on a real iPhone, since it sits behind the sign-in.

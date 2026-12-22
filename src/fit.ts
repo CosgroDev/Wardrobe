@@ -1,4 +1,4 @@
-import { ALL_TYPES, categoryOf } from "./names.ts";
+import { ALL_TYPES, COLOURS, categoryOf } from "./names.ts";
 
 // Size chart checking.
 // The AI only reads and translates a chart (src/chart.ts). Every comparison happens here in plain code, so it is
@@ -121,6 +121,8 @@ export const chartJsonSchema = {
   additionalProperties: false,
   required: [
     "garment_type",
+    "colour",
+    "picture",
     "title_original",
     "title_en",
     "unit",
@@ -131,6 +133,18 @@ export const chartJsonSchema = {
   ],
   properties: {
     garment_type: { type: "string", enum: chartTypes, description: "What is being sold. Use other for anything that is not a top, outerwear, trousers or shorts." },
+    colour: { type: "string", enum: [...COLOURS, "unknown"], description: "Main colour of the item in the picture chosen below. unknown if no picture shows it." },
+    picture: {
+      type: "object",
+      description: "The one picture that shows the item for sale best: whole, front-facing, largest. All zeros if none shows it.",
+      additionalProperties: false,
+      required: ["image", "top", "left", "bottom", "right"],
+      properties: {
+        image: { type: "integer", description: "Which image it is in, counting from 1." },
+        top: { type: "integer", description: "Edges of the item within that image, 0 to 1000. Keep the whole item in, and leave tables and other items out." },
+        left: { type: "integer" }, bottom: { type: "integer" }, right: { type: "integer" },
+      },
+    },
     title_original: { type: "string", description: "Chart or product title as printed, or empty." },
     title_en: { type: "string", description: "Short English title for the garment, or empty." },
     unit: { type: "string", enum: ["cm", "inch"] },
@@ -431,6 +445,21 @@ export function closest(chart: Chart, type: string, list: Yardstick[]): Yardstic
     return shared ? shared + (y.type === type ? 10 : categoryOf(y.type) === categoryOf(type) ? 5 : 0) : -1;
   };
   return list.filter((y) => groupOf(y.type) === groupOf(type) && score(y) > 0).sort((a, b) => score(b) - score(a))[0] ?? null;
+}
+
+/** Types different enough to have their own name, but close enough that owning one is worth knowing before buying the other. */
+const ALIKE = [["hoodie", "sweatshirt", "jumper"], ["shirt", "overshirt"], ["jacket", "coat"], ["trousers", "chinos"], ["sports shirt", "football shirt"]];
+/** Colours that are easily taken for each other in photos. */
+const CLOSE_COLOURS = [["navy", "blue"], ["tan", "beige", "cream"], ["green", "khaki"], ["grey", "silver"], ["red", "maroon"]];
+const together = (groups: string[][], a: string, b: string) => a === b || groups.some((g) => g.includes(a) && g.includes(b));
+
+/** What is already owned that is much like the item for sale, closest first. Needs a known colour: type alone says too little. */
+export function similar<T extends { type: string; colour: string }>(sale: { type: string; colour: string }, items: T[]): T[] {
+  if (!sale.colour) return [];
+  const colour = (item: T) => item.colour.toLowerCase().split(" and ")[0];
+  const exact = (item: T) => Number(item.type === sale.type) + Number(colour(item) === sale.colour);
+  return items.filter((item) => together(ALIKE, item.type, sale.type) && together(CLOSE_COLOURS, colour(item), sale.colour))
+    .sort((a, b) => exact(b) - exact(a));
 }
 
 /** The answer for a chart, against one measured item. */

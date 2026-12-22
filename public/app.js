@@ -205,6 +205,7 @@ function renderItem() {
   const flagged = needsCheck(i);
   const comparing = flagged && i.clean_url && i.image_kind === "pressed";
   const photo = showPhoto || !i.clean_url;
+  const source = i.from_shop ? "The shop’s picture" : "Your photo";
   $("item-name").textContent = i.name;
   $("facts").textContent = busyNow ? "Making the image. You can close this and carry on."
     : [i.size && `Size ${i.size}`, fits[i.fits], hasFit(i.category) && i.fit && `${label(i.fit)} fit`, label(i.colour), label(i.material), i.brand,
@@ -213,8 +214,11 @@ function renderItem() {
   $("picture").hidden = comparing;
   $("picture").disabled = !i.clean_url;
   $("preview").src = photo ? i.original_url : i.clean_url;
-  $("preview").alt = `${i.name}, ${photo ? "your photo" : "wardrobe image"}`;
-  $("picture-hint").textContent = !i.clean_url ? "" : photo ? "Your photo. Tap to go back" : "Tap for your photo";
+  $("preview").alt = `${i.name}, ${photo ? source.toLowerCase() : "wardrobe image"}`;
+  $("picture-hint").textContent = !i.clean_url ? "" : photo ? `${source}. Tap to go back` : `Tap for ${source.toLowerCase()}`;
+  $("compare-source").textContent = $("compare-photo").alt = source;
+  $("real").firstChild.data = i.from_shop ? "Use the shop’s picture " : "Use my real photo ";
+  $("use-photo").textContent = i.from_shop ? "Use the shop’s picture" : "Use my photo";
   $("compare").hidden = !comparing;
   if (comparing) { $("compare-photo").src = i.original_url; $("compare-image").src = i.clean_url; }
 
@@ -490,7 +494,7 @@ async function upload(photos) {
     renderStatus();
     try {
       const body = await toJpeg(photo.file);
-      items.unshift(await api(`/api/items?batch=${photo.batch}&position=${photo.position}${photo.check ? `&check=${photo.check}` : ""}`, { method: "POST", headers: { "content-type": "image/jpeg" }, body }));
+      items.unshift(await api(`/api/items?batch=${photo.batch}&position=${photo.position}${photo.check ? `&check=${photo.check}${photo.shop ? "&shop=1" : ""}` : ""}`, { method: "POST", headers: { "content-type": "image/jpeg" }, body }));
       render();
     } catch (error) {
       failedUploads.push({ ...photo, reason: error.message });
@@ -528,7 +532,9 @@ $("file").onchange = $("camera").onchange = ({ target }) => {
 };
 
 startFit({
-  addPhoto: async (file, check) => { await upload([{ file, batch: crypto.randomUUID(), position: 0, check }]); },
+  find: (id) => visible().find((i) => i.id === id),
+  itemAdded: (item) => { items.unshift(item); render(); follow(); },
+  addPhoto: async (file, check, shop) => { await upload([{ file, batch: crypto.randomUUID(), position: 0, check, shop }]); },
   openItem: (id) => { if (items.some((i) => i.id === id)) openItem(id); },
   itemChanged: (item) => { replace(item); render(); if (current) renderItem(); },
 });

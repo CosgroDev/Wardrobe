@@ -87,3 +87,5 @@ th select { min-width: 6.5rem; margin-top: .25rem; font-size: .875rem; }
 .pick { background: #e4efec; }
 td small { display: block; color: var(--muted); }
 .off small { color: #a3271f; font-weight: 600; }
+.few { grid-template-columns: repeat(3, minmax(0, 7rem)); }
+.sale { display: block; max-width: 100%; max-height: min(18rem, 35dvh); border: 1px solid var(--line); border-radius: 8px; }

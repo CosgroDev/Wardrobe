@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cropFor, editPrompt, parseEdits, parseReading, pressedPrompt, touchesEdge } from "../src/garment.ts";
+import { cropFor, shopCrop, editPrompt, parseEdits, parseReading, pressedPrompt, touchesEdge } from "../src/garment.ts";
 
 test("edits are trimmed and unknown fields dropped", () => {
   assert.deepEqual(parseEdits({ name: " Blue shirt ", type: "shirt", fit: "slim", owner: "x" }),
@@ -80,4 +80,17 @@ test("prompts carry the description, close-up and corrections", () => {
   assert.match(editPrompt({ category: "shoes", name: "Boots" }), /remove every leg/);
   assert.match(editPrompt({ category: "accessories", name: "Green cap" }), /accessory \(Green cap\)/);
   assert.doesNotMatch(editPrompt({ category: "shoes", name: "Boots" }), /ironed/);
+});
+
+test("a shop's picture is cropped with a little room, inside the screenshot", () => {
+  assert.deepEqual(shopCrop({ image: 1, top: 0, left: 100, bottom: 500, right: 900 }, 1000, 2000), { left: 20, top: 0, width: 960, height: 1080 });
+  assert.equal(shopCrop({ image: 0, top: 0, left: 0, bottom: 0, right: 0 }, 1000, 1000), null); // no picture
+  assert.equal(shopCrop({ image: 1, top: 0, left: 0, bottom: 100, right: 100 }, 1000, 1000), null); // a thumbnail
+  assert.equal(shopCrop("nonsense", 1000, 1000), null);
+});
+
+test("only a shop's picture is told what to leave out", () => {
+  const item = { category: "knitwear", name: "Black hoodie" };
+  assert.ok(!editPrompt(item).includes("shop"));
+  assert.match(editPrompt(item, "", true), /laid over it, such as shop logos/);
 });

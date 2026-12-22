@@ -12,6 +12,8 @@ automatic: each item is identified, given a clean image on white, and filed by c
   matched up. Without a label, fit is judged from the cut and size is left blank.
 - **Will it fit?** reads a shop's size chart from a screenshot, in Chinese or English, and compares each size with clothes you have
   marked "Fits well" and measured. You confirm the numbers once, then get a size or a "skip". It covers tops, trousers and shorts.
+  If you already own something of the same type and colour, it is shown before you buy. When you have bought it, it goes into the wardrobe
+  from the shop's own picture, with its size, so there is nothing to photograph.
   The comparison is plain arithmetic in `src/fit.ts`; AI only reads the chart.
 
 | Part | Cloudflare service |
@@ -22,7 +24,8 @@ automatic: each item is identified, given a clean image on white, and filed by c
 | Resizing, close-ups and background removal | Images |
 | Identifying items and checking images | Workers AI, Gemma 4 26B |
 | Pressed images | AI Gateway, OpenAI GPT Image 2.6 Sunburst (backup: Workers AI, FLUX.2 klein 4B) |
-| Reading size charts | AI Gateway, Claude Sonnet 5.6 |
+| Reading size charts, and finding the item in the screenshots | AI Gateway, Claude Sonnet 5.6 |
+| Checking images made from shop pictures | AI Gateway, Claude Haiku 5.5 |
 | Reading and pressing in the background | Workflows |
 | Sign-in | Access |
 
@@ -34,8 +37,8 @@ Pressed images cost about $0.05 each and are paid from prepaid AI Gateway credit
 If credits run out, the simpler backup model is used and those items are marked "Check". Photos of clothes are sent to
 OpenAI, through Cloudflare, to make the image. Photos of labels are not.
 
-Reading a size chart costs about $0.02 from the same credits. The screenshot is sent to Anthropic through Cloudflare. Your
-measurements are never sent. Without credits, charts cannot be read, but everything already read still works.
+Reading a size chart costs about $0.02 from the same credits. The screenshot, and any image made from a shop's
+picture, is sent to Anthropic through Cloudflare. Your own photos of clothes are not. Your measurements are never sent. Without credits, charts cannot be read, but everything already read still works.
 
 ## Develop
 

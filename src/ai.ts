@@ -1,4 +1,5 @@
-import { FITS, NOT_IRONED, cropFor, editPrompt, parseReading, pressedPrompt, touchesEdge, type Box, type Details, type Reading } from "./garment.ts";
+import { askClaude } from "./claude.ts";
+import { FITS, NOT_IRONED, cropFor, editPrompt, parseReading, pressedPrompt, shopCrop, touchesEdge, type Box, type Details, type Reading } from "./garment.ts";
 import { ALL_TYPES, COLOURS, standardName, tidyTeam } from "./names.ts";
 
 const VISION_MODEL = "@cf/google/gemma-4-26b-a4b-it";
@@ -6,6 +7,8 @@ const VISION_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 const IMAGE_MODEL = "openai/gpt-image-2.6-sunburst";
 /** Billed as normal Workers AI usage. Used when the main model is unavailable, refuses, or credits run out. */
 const BACKUP_IMAGE_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
+/** Compares images made from shop pictures. Paid from AI Gateway credits, under a US cent each. */
+const SHOP_CHECK_MODEL = "anthropic/claude-haiku-5.5";
 const BACKUP_ATTEMPTS = 3;
 /** The checker's score (0-10) at which an image counts as faithful. */
 export const GOOD_SCORE = 7;
@@ -51,9 +54,10 @@ async function look(env: Env, prompt: string, images: Bytes[], properties: Recor
 
 const text = { type: "string" };
 
-export async function read(env: Env, photo: Bytes): Promise<Reading> {
+export async function read(env: Env, photo: Bytes, shop = false): Promise<Reading> {
   const found = parseReading(await look(env,
     "Catalogue this photo for a digital wardrobe, in British English. " +
+    (shop ? "It is from a shop's listing: ignore every logo, banner, price, watermark, sticker and inset picture laid over it, in every field, including legible_text. " : "") +
     "kind: 'item' if it shows an item of clothing, shoes or an accessory; 'label' if it is a close-up of a size, brand or care label " +
     "with no whole item in view; 'none' if it shows neither. Describe only the main item, not its surroundings or creases. " +
     "type: the closest match; a replica or team top is a football, rugby or cricket shirt. " +
@@ -131,42 +135,66 @@ async function generate(env: Env, prompt: string, photo: Bytes): Promise<Uint8Ar
 
 type Attempt = { image: Uint8Array<ArrayBuffer>; score: number; differences: string };
 
+/** The same comparison for a shop's picture. The usual model takes the shop's stickers for part of the item, or misses real logos. */
+const checkShop = (env: Env, { name }: Details, picture: Bytes, image: Bytes): Promise<{ score: number; differences: string }> => askClaude(env, {
+  model: SHOP_CHECK_MODEL, effort: "low", maxTokens: 2000, images: [picture, image],
+  text: `The first image is a shop's listing picture of a real item (${name}). The second is an attempt to show the same item clean and neat, by itself, on a white background. ` +
+    "The shop may have laid graphics over its picture, such as its logo, a banner, price, watermark, sticker, large lettering or inset picture. They are not part of the item, " +
+    "so it is right that they are gone and that what they covered has been filled in. " +
+    "details_in_photo: list the distinctive details of the item itself (logos, text, labels, rips, patches, pockets, stripes) with their count and side. " +
+    "differences: check each one in the second image and list only those missing, added, duplicated, blank or altered. Empty if none. " +
+    "Ignore creases, lighting, background, pose, viewing angle, people and props. If a person, hand, prop or shop graphic is still in the second image, score 3 at most. " +
+    "score 0-10: 10 indistinguishable, 7 tiny differences only, 4 one noticeable detail missing, added or wrong, 0 a different item.",
+  schema: {
+    type: "object", additionalProperties: false, required: ["details_in_photo", "differences", "score"],
+    properties: { details_in_photo: text, differences: text, score: { type: "integer" } },
+  },
+});
+
 /** Compares one attempt with the photo. One pair per request: given several at once the model mixes them up. */
-async function check(env: Env, details: Details, photo: Bytes, image: Uint8Array<ArrayBuffer>): Promise<Attempt> {
+async function check(env: Env, details: Details, photo: Bytes, image: Uint8Array<ArrayBuffer>, shop = false): Promise<Attempt> {
   const [reply, pixels] = await Promise.all([
-    look(env,
+    shop ? checkShop(env, details, photo, image) : look(env,
       `The first image is a photo of a real item (${details.name}). The second is an attempt to show the same item clean and neat, by itself, on a white background. ` +
       "details_in_photo: list the distinctive details in the first image (logos, text, labels, rips, patches, pockets, stripes) with their count and side. " +
       "differences: check each one in the second image and list any missing, added, duplicated, blank or altered. " +
       "Ignore creases, lighting, background, pose and viewing angle, and anything in the first image that is not the item, such as people, socks and bags. " +
       "If a person, sock, hand or other object is still in the second image, score 3 at most. " +
       "score 0-10: 10 indistinguishable, 7 tiny differences only, 4 one noticeable detail missing, added or wrong, 0 a different item.",
-      [photo, image], { details_in_photo: text, differences: text, score: { type: "integer" } }),
+      [photo, image], { details_in_photo: text, differences: text, score: { type: "integer" } }).then((reply) => JSON.parse(String(reply))),
     open(env, image).transform({ width: 64, height: 64, fit: "squeeze" }).output({ format: "rgba" })
       .then((r) => r.response().arrayBuffer()),
   ]);
-  const { score, differences } = JSON.parse(String(reply));
+  const { score, differences } = reply;
   const cut = touchesEdge(new Uint8Array(pixels), 64, 64);
   return {
     image,
     score: cut ? Math.min(score, 3) : score,
     differences: `${cut ? "Part of the item was cut off by the frame. " : ""}${differences}`
-      .replace(/the second image/gi, "the new image").replace(/the first image/gi, "your photo").slice(0, 600),
+      .replace(/the second image/gi, "the new image").replace(/the first image/gi, shop ? "the shop's picture" : "your photo").slice(0, 600),
   };
 }
 
+/** Cuts the item's picture out of a shop's screenshot. Null if the screenshot does not really show it. */
+export async function cropShop(env: Env, screenshot: Bytes, picture: unknown): Promise<ArrayBuffer | null> {
+  const { width, height } = (await env.IMAGES.info(new Blob([screenshot]).stream())) as { width: number; height: number };
+  const crop = shopCrop(picture, width, height);
+  return crop && jpeg(env, screenshot, { trim: crop });
+}
+
 /** Makes a pressed image and checks it, trying once more with the mistakes pointed out if it is not good. */
-export async function press(env: Env, original: Bytes, details: Details, box: Box | null): Promise<Attempt | null> {
+export async function press(env: Env, original: Bytes, details: Details, box: Box | null, shop = false): Promise<Attempt | null> {
   const [photo, large] = await Promise.all([
     forVision(env, original),
-    jpeg(env, original, { width: 1536, height: 1536, fit: "scale-down" }),
+    // A shop's picture is cropped close, which the image model copies by letting the item run off the edge. A margin stops that.
+    jpeg(env, original, { width: 1536, height: 1536, fit: "scale-down", ...(shop && { border: { color: "#ffffff", width: 160 } }) }),
   ]);
   let best: Attempt | null = null;
   for (let round = 0; round < 2; round++) {
     try {
-      const image = await generate(env, editPrompt(details, best?.differences), large);
+      const image = await generate(env, editPrompt(details, best?.differences, shop), large);
       // If only the checker fails, keep the image but ask the user to look at it.
-      const attempt = await check(env, details, photo, image).catch((error): Attempt => {
+      const attempt = await check(env, details, photo, image, shop).catch((error): Attempt => {
         console.warn("check failed", String(error));
         return { image, score: GOOD_SCORE - 1, differences: "It could not be checked automatically." };
       });

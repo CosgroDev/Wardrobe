@@ -1,8 +1,8 @@
 import {
-  checkStatuses, closest, fitPrefs, groupOf, parseChart, parseMeasures, tidyMeasures, validateChart, verdictFor,
+  checkStatuses, closest, fitPrefs, groupOf, parseChart, parseMeasures, similar, tidyMeasures, validateChart, verdictFor,
   type CheckStatus, type FitPref, type Yardstick,
 } from "./fit.ts";
-import { find, isDead } from "./items.ts";
+import { add, find, isDead, view as viewItem } from "./items.ts";
 
 const MAX_IMAGES = 4;
 const MAX_TOTAL = 12 * 1024 * 1024;
@@ -11,7 +11,7 @@ const fail = (status: number, error: string) => Response.json({ error }, { statu
 export type Check = {
   id: string; owner: string; state: "reading" | "read" | "failed"; status: CheckStatus; name: string; type: string; url: string;
   images: string; chart: string; confirmed: 0 | 1; error: string; yardstick_id: string | null; pref: FitPref;
-  bought_size: string; item_id: string | null; job: string; created_at: string;
+  bought_size: string; item_id: string | null; job: string; created_at: string; colour: string; picture: string;
 };
 
 export const findCheck = (env: Env, id: string, owner: string) =>
@@ -25,14 +25,32 @@ async function yardsticks(env: Env, owner: string): Promise<Yardstick[]> {
   return results.map((y) => ({ ...y, measures: parseMeasures(y.measures) }));
 }
 
+type Owned = { id: string; type: string; colour: string };
+/** What the answers depend on: what has been measured, and what is already owned. */
+async function belongings(env: Env, owner: string) {
+  const [list, { results }] = await Promise.all([
+    yardsticks(env, owner),
+    env.DB.prepare("SELECT id, type, colour FROM items WHERE owner = ? AND is_read = 1 AND image_kind != 'failed' ORDER BY created_at DESC").bind(owner).all<Owned>(),
+  ]);
+  return { list, owned: results };
+}
+
+/** Records that a chart could not be read. Numbers from an earlier reading are kept. */
+export const notRead = (env: Env, id: string, owner: string, reason: string) =>
+  env.DB.prepare("UPDATE checks SET state = CASE WHEN chart = '' THEN 'failed' ELSE 'read' END, error = ? WHERE id = ? AND owner = ? AND state = 'reading' RETURNING *")
+    .bind(reason, id, owner).first<Check>();
+
 /** Worked out afresh each time, so changing a measurement updates every answer at no cost. */
-function view(check: Check, list: Yardstick[]) {
-  const { owner, job, images, chart: stored, ...rest } = check;
+function view(check: Check, { list, owned }: { list: Yardstick[]; owned: Owned[] }) {
+  const { owner, job, images, picture, chart: stored, ...rest } = check;
+  const link = (key: string) => `/api/checks/${check.id}/image/${key.split("/").pop()}`;
   const chart = parseChart(stored);
   const chosen = chart && (list.find((y) => y.id === check.yardstick_id && groupOf(y.type) === groupOf(check.type)) ?? closest(chart, check.type, list));
   return {
     ...rest, chart,
-    images: (JSON.parse(images) as string[]).map((key) => `/api/checks/${check.id}/image/${key.split("/").pop()}`),
+    images: (JSON.parse(images) as string[]).map(link),
+    picture: picture && link(picture),
+    similar: check.status === "bought" ? [] : similar(check, owned).map((item) => item.id),
     yardstick_id: chosen ? chosen.id : null,
     // A misread number could mean buying the wrong size, so there is no answer until the numbers are confirmed.
     verdict: chart && check.confirmed ? verdictFor(chart, check.type, check.pref, chosen) : null,
@@ -43,28 +61,27 @@ const LOST = "Reading was interrupted. Try again.";
 
 export async function listFit(env: Env, owner: string) {
   const query = env.DB.prepare("SELECT * FROM checks WHERE owner = ? ORDER BY created_at DESC").bind(owner);
-  const [list, { results }] = await Promise.all([yardsticks(env, owner), query.all<Check>()]);
+  const [mine, { results }] = await Promise.all([belongings(env, owner), query.all<Check>()]);
   await Promise.all(results.filter((c) => c.state === "reading").map(async (c) => {
     if (!(await isDead(env.CHECKS, c.job))) return;
-    await env.DB.prepare("UPDATE checks SET state = 'failed', error = ? WHERE id = ? AND state = 'reading'").bind(LOST, c.id).run();
-    Object.assign(c, { state: "failed", error: LOST });
+    Object.assign(c, await notRead(env, c.id, owner, LOST));
   }));
-  return Response.json({ yardsticks: list, checks: results.map((c) => view(c, list)) });
+  return Response.json({ yardsticks: mine.list, checks: results.map((c) => view(c, mine)) });
 }
 
 const show = async (env: Env, check: Check | null, status = 200) =>
-  check ? Response.json(view(check, await yardsticks(env, check.owner)), { status }) : fail(404, "This check no longer exists");
+  check ? Response.json(view(check, await belongings(env, check.owner)), { status }) : fail(404, "This check no longer exists");
 
 /** Sends the pictures to be read in the background. */
 async function start(env: Env, check: Check): Promise<Check | null> {
   const job = `${check.id}-${crypto.randomUUID().slice(0, 8)}`;
   const row = await env.DB.prepare(
-    "UPDATE checks SET state = 'reading', error = '', chart = '', confirmed = 0, job = ? WHERE id = ? AND owner = ? RETURNING *",
+    "UPDATE checks SET state = 'reading', error = '', job = ? WHERE id = ? AND owner = ? RETURNING *",
   ).bind(job, check.id, check.owner).first<Check>();
   try {
     await env.CHECKS.create({ id: job, params: { id: check.id, owner: check.owner } });
   } catch (error) {
-    await env.DB.prepare("UPDATE checks SET state = 'failed', error = ? WHERE id = ?").bind(LOST, check.id).run();
+    await notRead(env, check.id, check.owner, LOST);
     throw error;
   }
   return row;
@@ -109,6 +126,7 @@ async function change(request: Request, env: Env, check: Check) {
     }
   }
   if (body.confirmed !== undefined) set.confirmed = body.confirmed === true ? 1 : 0;
+  if (set.confirmed) set.error = "";
   if (set.confirmed && !(set.chart ?? check.chart)) return fail(409, "This chart has not been read yet");
   if (body.pref !== undefined) {
     if (!fitPrefs.includes(body.pref as FitPref)) return fail(400, "Unknown fit");
@@ -134,13 +152,32 @@ async function change(request: Request, env: Env, check: Check) {
     .bind(...fields.map((f) => set[f]), check.id, check.owner).first<Check>());
 }
 
+/** Puts something bought into the wardrobe using the shop's own picture, so there is nothing to photograph. */
+async function addToWardrobe(env: Env, check: Check) {
+  if (check.status !== "bought") return fail(409, "Say which size you bought first");
+  const stored = check.picture && (await env.PHOTOS.get(check.picture));
+  if (!stored) return fail(409, "There is no picture of this item");
+  // Claimed first, so that two taps cannot add it (and pay for it) twice.
+  const id = crypto.randomUUID();
+  const claimed = await env.DB.prepare("UPDATE checks SET item_id = ? WHERE id = ? AND owner = ? AND item_id IS NULL RETURNING id")
+    .bind(id, check.id, check.owner).first();
+  if (!claimed) return fail(409, "This is already in your wardrobe");
+  try {
+    return Response.json(viewItem(await add(env, check.owner, await stored.arrayBuffer(), "image/jpeg", { id, shop: true, size: check.bought_size })), { status: 201 });
+  } catch (error) {
+    if (!(await find(env, id, check.owner))) await env.DB.prepare("UPDATE checks SET item_id = NULL WHERE id = ?").bind(check.id).run();
+    throw error;
+  }
+}
+
 /** Everything under /api/checks/:id. */
 export async function checkRoute(request: Request, env: Env, owner: string, id: string, rest: string): Promise<Response> {
   const check = await findCheck(env, id, owner);
   if (!check) return fail(404, "This check no longer exists");
-  const images = JSON.parse(check.images) as string[];
+  const images = [...(JSON.parse(check.images) as string[]), ...(check.picture ? [check.picture] : [])];
   if (request.method === "PATCH" && !rest) return change(request, env, check);
   if (request.method === "POST" && rest === "/read") return check.state === "reading" ? fail(409, "This is already being read") : show(env, await start(env, check));
+  if (request.method === "POST" && rest === "/item") return addToWardrobe(env, check);
   if (request.method === "DELETE" && !rest) {
     await env.DB.prepare("DELETE FROM checks WHERE id = ? AND owner = ?").bind(id, owner).run();
     if (images.length) await env.PHOTOS.delete(images);
