@@ -39,62 +39,30 @@ Main jobs, in order of frequency:
 Picture-only tiles, selecting many photos at once, saving without a form, carrying on after the page is closed, pictures on white, square
 tiles three across on a phone, empty categories hidden, and 44 px controls.
 
-## Work list
+## What was built from the first review, and must stay true
 
-Do these in order. Each is a separate change, finished only when its "Done when" is true.
+All twelve jobs from the December 2026 review are done. Treat each line as a rule: a change that breaks one is a regression.
 
-### P1: gets in the way of the main jobs
+1. **Items open to a view.** Large image, name, one line of facts, no form fields. "Edit" is reachable without scrolling on a phone.
+2. **Save is always in reach, and edits are safe.** Cancel, Escape and the back button all ask before typed changes are lost.
+3. **A size takes two taps.** Buttons suit the type, the last size used comes first, it saves at once and can be undone. Inside a category,
+   "Add missing sizes" does several items together. Never chase a size for accessories.
+4. **Photo tips appear when adding photos** and can be hidden for good on that device.
+5. **Progress is one line** that clears itself. Failed uploads stay listed and can be retried without choosing the photo again.
+6. **A flagged item asks one question,** with both pictures side by side. Checker wording stays under "Details". Only an explicit answer
+   clears the flag; editing or sizing the item does not.
+7. **Costs are shown before they are spent,** on every control that can start one. The previous image is kept and can be brought back.
+8. **Only details that apply are shown.** No fit for shoes and accessories; team only for sports shirts.
+9. **Filters show there is more to scroll to,** and search appears from 21 items.
+10. **Deleting can be undone for 10 seconds** instead of asking first.
+11. **It installs like an app,** and an expired sign-in offers "Sign in again".
+12. **Focus goes to the item's name on opening and back to its tile on closing.** Finished work is announced once.
 
-**1. Open an item to a view, not a form.**
-Found: tapping a tile opens 10 fields and 6 buttons. On the phone that is 1.9 screens tall.
-Do: show the large image, name, and only the details that have values. One "Edit" button opens the form.
-Done when: an item can be viewed on a phone with no form fields and no scrolling to reach "Edit".
+## Still to find out
 
-**2. Keep "Save" in reach and protect edits.**
-Found: on the phone "Save" sits about 1,200 px down a 664 px screen. "Close" throws away typed changes without a word.
-Do: pin the action bar to the bottom of the editor. If something changed, ask "Save changes?" with Save, Discard and Keep editing.
-Done when: Save is visible at every scroll position with the keyboard closed, and no route out (Close, Escape, back) loses typed text silently.
-
-**3. Make size a one-tap job.**
-Found: no item in the real wardrobe has a size, though size was asked for. Adding one means open, scroll, type, scroll, save.
-Do: offer size buttons suited to the category (XS to XXL for tops, UK 3 to 13 for shoes, waist and leg for trousers), with the
-last size used for that category first. Save at once, with Undo. Offer the same for several items at once.
-Done when: a missing size can be added in two taps from the open item, without the keyboard.
-
-**4. Give photo advice at the moment it helps.**
-Found: the advice appears only while the wardrobe is empty, so it is gone after the first upload. Real photos then had legs,
-hands, dim light and blue tints, and no labels.
-Do: tapping "Add photos" opens a small sheet with three short tips (whole item in daylight, shoes off and side-on, label straight after)
-and two buttons, "Take photos" and "Choose photos". Let people hide the tips.
-Done when: the tips can be seen with a full wardrobe, and hiding them is remembered.
-
-### P2: makes it noticeably easier
-
-**5. Show progress in one place.** Found: a notice, a tile badge and faded tiles all report progress separately, and the "All uploaded"
-notice stays until reload. Do: one line, "Preparing 3 of 6. You can close this page.", which goes when finished. Failed uploads stay
-listed with "Try again". Done when: a failed upload can be retried without choosing the photo again.
-
-**6. Make "Check" specific.** Found: the note shows raw checker text, such as missing cuff buttons, that may itself be wrong. Do: show the
-photo and the new image side by side and ask "Does this match?" with "Yes", "Try again" and "Use my photo". Put the checker's text behind "Details".
-Done when: a flagged item can be settled in one tap after opening it.
-
-**7. Group the image actions.** Found: "Show original", "Redo image" and "Use real photo" carry equal weight, and nothing says that
-redoing costs about 5 to 10 cents. Do: tap the image to compare with the original; put the other two under "Change image", with the cost
-beside "Redo". Done when: nothing that costs money can be started without its cost being visible.
-
-**8. Show only the details that apply.** Found: a cap is asked for a fit and trainers for a team. Do: hide Fit for shoes and accessories, and Team for anything but sports shirts. Done when: no item shows a
-detail that makes no sense for that type.
-
-**9. Help people find things as the wardrobe grows.** Found: filters already run off the phone screen (626 px in a 358 px space) with
-nothing to show there is more. Do: fade the cut-off edge, and add search over name, brand, team, colour and size once there are more
-than 20 items. Done when: typing "red" or "nike" narrows the grid at once.
-
-### P3: polish
-
-**10. Undo instead of confirm.** Replace the browser's delete pop-up with instant removal and a 10 second "Undo".
-**11. Feel like an app.** Add a home screen icon, name and theme colour. If the sign-in has expired, show a "Sign in again" button.
-**12. Finish keyboard and screen reader support.** Opening an item puts focus on "Show original"; put it on the item's name, and return it to the
-tile on close. Announce finished items once, not on every refresh.
+- Whether the home screen icon loads on a real iPhone, since it sits behind the sign-in.
+- Whether the shoe sizes should start nearer the owner's own before a first size is saved.
+- How it feels with real use. Ask the owner what still annoys them before adding anything.
 
 ## Not now
 

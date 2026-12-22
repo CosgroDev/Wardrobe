@@ -7,7 +7,7 @@ automatic: each item is identified, given a clean image on white, and filed by c
   made once more with the mistakes pointed out, and if still not right the item is marked "Check".
 - **Names are standard**: team or brand, main colour, type, such as "Vans black trainers". The rule is in `src/names.ts`.
 - **Shoes and accessories** are shown by themselves, without the foot, hand or anything else in the photo.
-- **Use real photo** switches any item to the original with its background removed.
+- **Change image** makes a new one, switches to the real photo with its background removed, or goes back to the last image.
 - **Size, brand, fabric and fit** are read from labels. Photograph a label straight after its item and the two are
   matched up. Without a label, fit is judged from the cut and size is left blank.
 

@@ -1,6 +1,6 @@
 import { signedInEmail } from "./auth.ts";
 import { parseEdits, type Details } from "./garment.ts";
-import { WENT_WRONG, find, giveUp, giveUpOnDead, remove, type Row } from "./items.ts";
+import { WENT_WRONG, find, giveUp, giveUpOnDead, remove, restore, type Row } from "./items.ts";
 import { standardName } from "./names.ts";
 import { page } from "./pages.ts";
 import type { Job } from "./workflow.ts";
@@ -10,8 +10,9 @@ const MAX_UPLOAD = 10 * 1024 * 1024;
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
 
-const view = ({ owner, original_key, clean_key, detail_box, batch, position, job, ...item }: Row) => ({
+const view = ({ owner, original_key, clean_key, previous_key, detail_box, batch, position, job, ...item }: Row) => ({
   ...item,
+  can_restore: previous_key !== null,
   original_url: `/api/items/${item.id}/original`,
   // The key changes with each regeneration, so it doubles as a cache-buster.
   clean_url: clean_key && `/api/items/${item.id}/clean?v=${clean_key.split("/").pop()}`,
@@ -55,22 +56,30 @@ async function create(request: Request, env: Env, owner: string) {
 
 async function save(request: Request, env: Env, item: Row) {
   if (!item.is_read) return fail(409, "This photo is still being read");
-  const edits = parseEdits(await request.json().catch(() => null));
+  const body = await request.json().catch(() => null);
+  const edits = parseEdits(body);
   if (typeof edits === "string") return fail(400, edits);
   // Keep the standard name in step with the details, unless the user has given the item a name of their own.
   const automatic = item.name === "New item" || item.name === standardName(item);
   if (automatic && (edits.name ?? item.name) === item.name) edits.name = standardName({ ...item, ...edits });
+  // Only an explicit confirmation settles a flagged image; adding a size to it does not.
+  const checked = (body as { checked?: unknown }).checked === true;
   // Column names come from parseEdits' fixed list, never from the request.
   const fields = Object.keys(edits) as (keyof Details)[];
+  if (!fields.length && !checked) return Response.json(view(item));
   const row = await env.DB.prepare(
-    `UPDATE items SET ${["status = 'saved'", "image_note = ''", ...fields.map((f) => `${f} = ?`)].join(", ")} WHERE id = ? AND owner = ? RETURNING *`,
+    `UPDATE items SET ${[...(checked ? ["status = 'saved'", "image_note = ''"] : []), ...fields.map((f) => `${f} = ?`)].join(", ")} WHERE id = ? AND owner = ? RETURNING *`,
   ).bind(...fields.map((f) => edits[f]!), item.id, item.owner).first<Row>();
   return row ? Response.json(view(row)) : fail(404, "Item not found");
 }
 
 /** Starts making a new wardrobe image in the background. */
 async function remake(request: Request, env: Env, item: Row) {
-  const { real, ...rest } = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+  const { real, previous, ...rest } = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+  if (previous === true) {
+    const row = await restore(env, item);
+    return row ? Response.json(view(row)) : fail(409, "There is no earlier image to go back to");
+  }
   const edits = parseEdits(rest);
   if (typeof edits === "string") return fail(400, edits);
   // A photo that was never understood is read again first.

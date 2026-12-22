@@ -3,6 +3,7 @@ import { ALL_TYPES, categoryOf, standardName, tidyBrand, tidyTeam } from "./name
 export const FITS = ["", "skinny", "slim", "regular", "relaxed", "oversized"] as const;
 /** Things that are tidied up rather than ironed flat. The backup image model is no good at these. */
 export const NOT_IRONED = ["shoes", "accessories"];
+const hasFit = (category: string) => !NOT_IRONED.includes(category);
 
 const LIMITS = {
   name: 100, colour: 60, pattern: 100, material: 60, brand: 60, team: 60, size: 30, description: 1000,
@@ -82,7 +83,7 @@ export function parseReading(reply: unknown): Reading {
     name: type ? standardName({ ...text, type }) : "New item",
     type: type || "item",
     category: categoryOf(type),
-    fit: printedFit ?? (oneOf(FITS, raw.fit) ? raw.fit : ""),
+    fit: hasFit(categoryOf(type)) ? printedFit ?? (oneOf(FITS, raw.fit) ? raw.fit : "") : "",
     kind: raw.kind === "label" || raw.kind === "none" ? raw.kind : "item",
     box: parseBox(raw.detail_box),
     badge: parseBox(raw.badge_box),

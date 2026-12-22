@@ -7,7 +7,10 @@
   "workers_dev": true,
   "preview_urls": false,
   // The page files are bundled into the Worker as text and served by src/pages.ts.
-  "rules": [{ "type": "Text", "globs": ["**/public/*"], "fallthrough": true }],
+  "rules": [
+    { "type": "Text", "globs": ["**/public/*"], "fallthrough": true },
+    { "type": "Data", "globs": ["**/icons/*.png"], "fallthrough": true }
+  ],
   "d1_databases": [{ "binding": "DB", "database_name": "wardrobe", "database_id": "c82ebbfe-9349-40ab-88d7-a3530215e02a", "migrations_dir": "migrations" }],
   "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "wardrobe-photos" }],
   "workflows": [{ "binding": "ITEMS", "name": "wardrobe-items", "class_name": "ItemWorkflow" }],

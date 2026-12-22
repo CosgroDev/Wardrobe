@@ -2,7 +2,7 @@ import type { Details } from "./garment.ts";
 
 export type Row = Details & {
   id: string; owner: string; status: "draft" | "saved";
-  original_key: string; clean_key: string | null; created_at: string;
+  original_key: string; clean_key: string | null; previous_key: string | null; created_at: string;
   image_kind: "pending" | "pressed" | "cutout" | "failed"; image_note: string; detail_box: string;
   is_read: 0 | 1; batch: string; position: number; job: string;
 };
@@ -12,14 +12,24 @@ export const find = (env: Env, id: string, owner: string) =>
 
 export async function remove(env: Env, item: Row) {
   await env.DB.prepare("DELETE FROM items WHERE id = ? AND owner = ?").bind(item.id, item.owner).run();
-  await env.PHOTOS.delete([item.original_key, item.clean_key].filter((k) => k !== null));
+  await env.PHOTOS.delete([item.original_key, item.clean_key, item.previous_key].filter((k) => k !== null));
 }
 
-export const WENT_WRONG = "Something went wrong with this photo. Try “Redo image”, or delete it and add it again.";
+export const WENT_WRONG = "Something went wrong with this photo. Try again, or delete it and add it again.";
+
+/** Swaps back to the image before this one. Returns null if there is none, or one is being made. */
+export async function restore(env: Env, item: Row): Promise<Row | null> {
+  // Where an image is stored says how it was made.
+  const kind = item.previous_key?.includes("/cutout/") ? "cutout" : "pressed";
+  return env.DB.prepare(
+    `UPDATE items SET clean_key = previous_key, previous_key = clean_key, image_kind = ?, image_note = ''
+     WHERE id = ? AND owner = ? AND previous_key = ? AND image_kind != 'pending' RETURNING *`,
+  ).bind(kind, item.id, item.owner, item.previous_key).first<Row>();
+}
 
 export async function giveUp(env: Env, item: { id: string; owner: string }, note: string) {
   await env.DB.prepare(
-    "UPDATE items SET is_read = 1, image_note = ?, image_kind = CASE WHEN clean_key IS NULL THEN 'failed' ELSE 'pressed' END WHERE id = ? AND owner = ?",
+    "UPDATE items SET is_read = 1, image_note = ?, image_kind = CASE WHEN clean_key IS NULL THEN 'failed' WHEN clean_key LIKE '%/cutout/%' THEN 'cutout' ELSE 'pressed' END WHERE id = ? AND owner = ?",
   ).bind(note, item.id, item.owner).run();
 }
 

@@ -107,12 +107,12 @@ async function makeImage(env: Env, job: Job) {
   if (!image) {
     image = await cutOut(env, photo);
     kind = "cutout";
-    if (!job.real) note = "The wardrobe image could not be made, so this is your real photo. Try “Redo image”.";
+    if (!job.real) note = "The wardrobe image could not be made, so your real photo is shown.";
   }
-  const key = `${item.id}/clean/${crypto.randomUUID()}`;
+  const key = `${item.id}/${kind}/${crypto.randomUUID()}`;
   await env.PHOTOS.put(key, image, { httpMetadata: { contentType: "image/jpeg" } });
-  const updated = await env.DB.prepare("UPDATE items SET clean_key = ?, image_kind = ?, image_note = ? WHERE id = ? AND owner = ? RETURNING id")
+  const updated = await env.DB.prepare("UPDATE items SET previous_key = clean_key, clean_key = ?, image_kind = ?, image_note = ? WHERE id = ? AND owner = ? RETURNING id")
     .bind(key, kind, note, item.id, item.owner).first();
-  const unused = updated ? item.clean_key : key;
-  if (unused) await env.PHOTOS.delete(unused);
+  const unused = updated ? item.previous_key : key;
+  if (unused) await env.PHOTOS.delete(unused).catch((error) => console.warn("old image not deleted", String(error)));
 }
