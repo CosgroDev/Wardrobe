@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cropFor, parseEdits, parseReading, pressedPrompt, touchesEdge } from "../src/garment.ts";
+import { cropFor, editPrompt, parseEdits, parseReading, pressedPrompt, touchesEdge } from "../src/garment.ts";
 
 test("edits are trimmed and unknown fields dropped", () => {
   assert.deepEqual(parseEdits({ name: " Blue shirt ", category: "shirts", fit: "slim", owner: "x" }),
@@ -70,7 +70,9 @@ test("an item running off the frame is spotted", () => {
   assert.equal(touchesEdge(cut, 8, 8), true);
 });
 
-test("the prompt carries the description, close-up and corrections", () => {
-  const p = pressedPrompt(parseReading({ name: "Mustard tee", description: "Short-sleeved." }), true, "Logo missing.");
-  assert.match(p, /Mustard tee\. Short-sleeved\. Image 1 is a close-up.*Logo missing\./);
+test("prompts carry the description, close-up and corrections", () => {
+  const p = pressedPrompt(parseReading({ name: "Mustard tee", description: "Short-sleeved." }), true);
+  assert.match(p, /Mustard tee\. Short-sleeved\. Image 1 is a close-up/);
+  assert.match(editPrompt("Logo missing."), /avoid them: Logo missing\./);
+  assert.doesNotMatch(editPrompt(), /earlier attempt/);
 });

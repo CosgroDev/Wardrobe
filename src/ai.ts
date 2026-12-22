@@ -1,8 +1,11 @@
-import { CATEGORIES, FITS, cropFor, parseReading, pressedPrompt, touchesEdge, type Box, type Details, type Reading } from "./garment.ts";
+import { CATEGORIES, FITS, cropFor, editPrompt, parseReading, pressedPrompt, touchesEdge, type Box, type Details, type Reading } from "./garment.ts";
 
 const VISION_MODEL = "@cf/google/gemma-4-26b-a4b-it";
-const IMAGE_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
-const ATTEMPTS = 3;
+/** Paid from prepaid AI Gateway credits. Far more faithful than the backup. */
+const IMAGE_MODEL = "openai/gpt-image-2.6-sunburst";
+/** Billed as normal Workers AI usage. Used when the main model is unavailable, refuses, or credits run out. */
+const BACKUP_IMAGE_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
+const BACKUP_ATTEMPTS = 3;
 /** The checker's score (0-10) at which an image counts as faithful. */
 export const GOOD_SCORE = 7;
 
@@ -69,18 +72,32 @@ export async function read(env: Env, photo: Bytes): Promise<Reading> {
     }));
 }
 
-async function generate(env: Env, prompt: string, references: Bytes[]): Promise<Uint8Array<ArrayBuffer>> {
+async function generateBackup(env: Env, prompt: string, references: Bytes[]): Promise<Uint8Array<ArrayBuffer>> {
   const form = new FormData();
   form.append("prompt", prompt);
   references.forEach((image, i) => form.append(`input_image_${i}`, new Blob([image], { type: "image/jpeg" }), `${i}.jpg`));
   form.append("width", "1024");
   form.append("height", "1024");
   const encoded = new Response(form);
-  const reply = (await env.AI.run(IMAGE_MODEL as any, {
+  const reply = (await env.AI.run(BACKUP_IMAGE_MODEL as any, {
     multipart: { body: encoded.body, contentType: encoded.headers.get("content-type") },
   } as any)) as { image?: string };
   if (!reply?.image) throw new Error("The image model returned no image");
   return new Uint8Array(Buffer.from(reply.image, "base64"));
+}
+
+async function generate(env: Env, prompt: string, photo: Bytes): Promise<Uint8Array<ArrayBuffer>> {
+  const reply = (await env.AI.run(IMAGE_MODEL as any, {
+    prompt,
+    images: [`data:image/jpeg;base64,${Buffer.from(photo as ArrayBuffer).toString("base64")}`],
+    quality: "medium", size: "1024x1024", background: "opaque", output_format: "jpeg",
+  } as any, { gateway: { id: "default" } })) as any;
+  const image: unknown = reply?.result?.image ?? reply?.image;
+  if (typeof image !== "string") throw new Error(`No image returned: ${JSON.stringify(reply).slice(0, 200)}`);
+  if (!image.startsWith("http")) return new Uint8Array(Buffer.from(image.split(",").pop()!, "base64"));
+  const file = await fetch(image);
+  if (!file.ok) throw new Error(`Could not download the image: ${file.status}`);
+  return new Uint8Array(await file.arrayBuffer());
 }
 
 type Attempt = { image: Uint8Array<ArrayBuffer>; score: number; differences: string };
@@ -108,27 +125,50 @@ async function check(env: Env, photo: Bytes, image: Uint8Array<ArrayBuffer>): Pr
   };
 }
 
-/** Makes several pressed images and returns the most faithful, trying again once with corrections if none is good. */
+/** Makes a pressed image and checks it, trying once more with the mistakes pointed out if it is not good. */
 export async function press(env: Env, original: Bytes, details: Details, box: Box | null): Promise<Attempt | null> {
-  const { width, height } = (await env.IMAGES.info(new Blob([original]).stream())) as { width: number; height: number };
-  const crop = cropFor(box, width, height);
-  // FLUX.2 on Workers AI only accepts reference images smaller than 512x512, hence the separate close-up.
-  const [photo, ...references] = await Promise.all([
+  const [photo, large] = await Promise.all([
     forVision(env, original),
-    jpeg(env, original, { width: 511, height: 511, fit: "scale-down" }),
-    ...(crop ? [jpeg(env, original, { trim: crop, width: 511, height: 511, fit: "scale-down" })] : []),
+    jpeg(env, original, { width: 1536, height: 1536, fit: "scale-down" }),
   ]);
   let best: Attempt | null = null;
   for (let round = 0; round < 2; round++) {
-    const prompt = pressedPrompt(details, crop !== null, (best as Attempt | null)?.differences);
-    const results = await Promise.allSettled(Array.from({ length: ATTEMPTS }, async () =>
-      check(env, photo, await generate(env, prompt, references))));
-    for (const result of results) {
-      if (result.status === "rejected") console.warn("attempt failed", String(result.reason));
-      else if (!best || result.value.score > best.score) best = result.value;
+    try {
+      const image = await generate(env, editPrompt(best?.differences), large);
+      // If only the checker fails, keep the image but ask the user to look at it.
+      const attempt = await check(env, photo, image).catch((error): Attempt => {
+        console.warn("check failed", String(error));
+        return { image, score: GOOD_SCORE - 1, differences: "It could not be checked automatically." };
+      });
+      console.log("press", round, attempt.score, attempt.differences);
+      if (!best || attempt.score > best.score) best = attempt;
+      if (best.score >= GOOD_SCORE) return best;
+    } catch (error) {
+      console.warn("main image model failed", String(error));
+      break;
     }
-    console.log("press round", round, results.map((r) => (r.status === "fulfilled" ? r.value.score : "x")).join(" "));
-    if (best && best.score >= GOOD_SCORE) break;
+  }
+  if (best) return best;
+  const backup = await pressBackup(env, original, photo, details, box);
+  return backup && { ...backup, score: Math.min(backup.score, GOOD_SCORE - 1), differences: `The better image model was unavailable, so a simpler one was used. ${backup.differences}` };
+}
+
+/** Makes several images with the simpler model and keeps the most faithful. */
+async function pressBackup(env: Env, original: Bytes, photo: Bytes, details: Details, box: Box | null): Promise<Attempt | null> {
+  const { width, height } = (await env.IMAGES.info(new Blob([original]).stream())) as { width: number; height: number };
+  const crop = cropFor(box, width, height);
+  // This model only accepts reference images smaller than 512x512, hence the separate close-up.
+  const references = await Promise.all([
+    jpeg(env, original, { width: 511, height: 511, fit: "scale-down" }),
+    ...(crop ? [jpeg(env, original, { trim: crop, width: 511, height: 511, fit: "scale-down" })] : []),
+  ]);
+  const prompt = pressedPrompt(details, crop !== null);
+  const results = await Promise.allSettled(Array.from({ length: BACKUP_ATTEMPTS }, async () =>
+    check(env, photo, await generateBackup(env, prompt, references))));
+  let best: Attempt | null = null;
+  for (const result of results) {
+    if (result.status === "rejected") console.warn("backup attempt failed", String(result.reason));
+    else if (!best || result.value.score > best.score) best = result.value;
   }
   return best;
 }

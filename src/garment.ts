@@ -96,11 +96,23 @@ export function cropFor(box: Box | null, width: number, height: number) {
   };
 }
 
-export function pressedPrompt(d: Details, hasCloseUp: boolean, corrections = ""): string {
+/** For the main model, which sees the photo well enough that describing the item in words only misleads it. */
+export function editPrompt(corrections = ""): string {
+  return "Edit this photo into a product catalogue image of the exact same item of clothing. Remove the background, " +
+    "lay the item flat, front-facing and symmetrical, freshly ironed with no creases, the whole item visible and centred " +
+    "with a clear margin on every side, on a pure white background with soft even light. " +
+    "This must be recognisably the same physical item: keep the exact type, cut, sleeve or leg length, colours, pattern scale " +
+    "and spacing, fabric texture, stitching, buttons, pockets, patches, logos, lettering, labels, fading, wear and rips, " +
+    "each with the same count, side, size and position. Do not add anything that is not visible in the photo: no extra rips, " +
+    "labels, logos or pockets. Correct for dim or tinted lighting. No hanger, no mannequin, no person." +
+    (corrections ? ` An earlier attempt had these mistakes, avoid them: ${corrections}` : "");
+}
+
+/** For the backup model, which sees only a small photo and needs the details spelled out. */
+export function pressedPrompt(d: Details, hasCloseUp: boolean): string {
   const facts = [d.name, d.colour, d.pattern, d.material].filter(Boolean).join(", ");
   return `Photo retouch of the exact item in image 0: ${facts}. ${d.description} ` +
     (hasCloseUp ? "Image 1 is a close-up of a detail on the same item: copy that detail exactly, at its original size and position. " : "") +
-    (corrections ? `An earlier attempt had these mistakes, avoid them: ${corrections} ` : "") +
     "Clean, freshly ironed and pressed, no wrinkles or creases, neatly fastened if it has fastenings, laid flat, " +
     "front-facing and symmetrical, whole item visible and centred with a margin on every side. " +
     "Keep the same type, cut, sleeve or leg length and neckline. Reproduce colours, pattern scale and spacing, " +

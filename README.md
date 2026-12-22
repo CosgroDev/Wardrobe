@@ -3,8 +3,8 @@
 A digital wardrobe that runs entirely on Cloudflare. Add photos of your clothes and everything else is
 automatic: each item is described, given a clean image on white, and filed by category.
 
-- **Clothes** get an "ironed" AI image. Three versions are made, each is compared with the photo, and the closest
-  is kept. If none scores well, it tries once more with the mistakes pointed out, then marks the item "Check".
+- **Clothes** get an "ironed" AI image, which a second AI compares with the photo. If it does not match well, it is
+  made once more with the mistakes pointed out, and if still not right the item is marked "Check".
 - **Shoes and accessories** use the real photo with the background removed. Any item can be switched to this.
 - **Size, brand, fabric and fit** are read from labels. Photograph a label straight after its item and the two are
   matched up. Without a label, fit is judged from the cut and size is left blank.
@@ -16,10 +16,16 @@ automatic: each item is described, given a clean image on white, and filed by ca
 | Original and pressed images | R2 |
 | Resizing, close-ups and background removal | Images |
 | Descriptions and checking | Workers AI, Gemma 4 26B |
-| Pressed images | Workers AI, FLUX.2 klein 4B |
+| Pressed images | AI Gateway, OpenAI GPT Image 2.6 Sunburst (backup: Workers AI, FLUX.2 klein 4B) |
 | Sign-in | Access |
 
 Each signed-in email address has its own wardrobe. Without Access in front, the API refuses every request.
+
+## Costs and privacy
+
+Pressed images cost about $0.05 each and are paid from prepaid AI Gateway credits (AI Gateway > Credits Available > Manage).
+If credits run out, the simpler backup model is used and those items are marked "Check". Photos of clothes are sent to
+OpenAI, through Cloudflare, to make the image. Photos of shoes, accessories and labels are not.
 
 ## Develop
 

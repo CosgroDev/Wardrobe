@@ -139,12 +139,12 @@ async function toJpeg(file) {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("That photo could not be converted."))), "image/jpeg", 0.9));
 }
 
-/** Makes images in the background, two items at a time. */
+/** Makes images in the background, four items at a time. */
 function makeLater(id) {
   if (pressing.has(id)) return;
   pressing.add(id);
   queue.push(id);
-  if (workers < 2) work();
+  if (workers < 4) work();
 }
 
 async function work() {
