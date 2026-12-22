@@ -1,7 +1,7 @@
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { GOOD_SCORE, cutOut, forVision, press, read } from "./ai.ts";
 import { CUTOUT_CATEGORIES, parseReading, type Box, type Details } from "./garment.ts";
-import { find, remove, type Row } from "./items.ts";
+import { WENT_WRONG, find, giveUp, remove, type Row } from "./items.ts";
 
 export type Job = { id: string; owner: string; edits?: Partial<Details>; real?: boolean };
 
@@ -22,15 +22,9 @@ export class ItemWorkflow extends WorkflowEntrypoint<Env, Job> {
       if (kind === "item") await step.do("make image", STEP, () => makeImage(this.env, job));
     } catch (error) {
       console.error("item failed", job.id, String(error));
-      await step.do("mark failed", () => giveUp(this.env, job, "Something went wrong with this photo. Try “Redo image”, or delete it and add it again."));
+      await step.do("mark failed", () => giveUp(this.env, job, WENT_WRONG));
     }
   }
-}
-
-async function giveUp(env: Env, job: Job, note: string) {
-  await env.DB.prepare(
-    "UPDATE items SET is_read = 1, image_note = ?, image_kind = CASE WHEN clean_key IS NULL THEN 'failed' ELSE 'pressed' END WHERE id = ? AND owner = ?",
-  ).bind(note, job.id, job.owner).run();
 }
 
 async function original(env: Env, item: Row): Promise<ArrayBuffer> {

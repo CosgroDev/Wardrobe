@@ -1,19 +1,30 @@
 import { signedInEmail } from "./auth.ts";
 import { parseEdits, type Details } from "./garment.ts";
-import { find, remove, type Row } from "./items.ts";
+import { WENT_WRONG, find, giveUp, giveUpOnDead, remove, type Row } from "./items.ts";
 import { page } from "./pages.ts";
+import type { Job } from "./workflow.ts";
 export { ItemWorkflow } from "./workflow.ts";
 
 const MAX_UPLOAD = 10 * 1024 * 1024;
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
 
-const view = ({ owner, original_key, clean_key, detail_box, batch, position, ...item }: Row) => ({
+const view = ({ owner, original_key, clean_key, detail_box, batch, position, job, ...item }: Row) => ({
   ...item,
   original_url: `/api/items/${item.id}/original`,
   // The key changes with each regeneration, so it doubles as a cache-buster.
   clean_url: clean_key && `/api/items/${item.id}/clean?v=${clean_key.split("/").pop()}`,
 });
+
+/** Starts the background job already recorded on the item. */
+async function start(env: Env, item: Row, options: Partial<Job> = {}) {
+  try {
+    await env.ITEMS.create({ id: item.job, params: { ...options, id: item.id, owner: item.owner } });
+  } catch (error) {
+    await giveUp(env, item, WENT_WRONG);
+    throw error;
+  }
+}
 
 async function create(request: Request, env: Env, owner: string) {
   const type = request.headers.get("content-type") ?? "";
@@ -34,10 +45,10 @@ async function create(request: Request, env: Env, owner: string) {
   const originalKey = `${id}/original`;
   await env.PHOTOS.put(originalKey, photo, { httpMetadata: { contentType: type } });
   const row = await env.DB.prepare(
-    `INSERT INTO items (id, owner, status, name, category, original_key, is_read, batch, position)
-     VALUES (?, ?, 'saved', 'New item', 'other', ?, 0, ?, ?) RETURNING *`,
-  ).bind(id, owner, originalKey, (params.get("batch") ?? "").slice(0, 36) || id, Number(params.get("position")) || 0).first<Row>();
-  await env.ITEMS.create({ id: `${id}-new`, params: { id, owner } });
+    `INSERT INTO items (id, owner, status, name, category, original_key, is_read, batch, position, job)
+     VALUES (?, ?, 'saved', 'New item', 'other', ?, 0, ?, ?, ?) RETURNING *`,
+  ).bind(id, owner, originalKey, (params.get("batch") ?? "").slice(0, 36) || id, Number(params.get("position")) || 0, `${id}-new`).first<Row>();
+  await start(env, row!);
   return Response.json(view(row!), { status: 201 });
 }
 
@@ -58,11 +69,13 @@ async function remake(request: Request, env: Env, item: Row) {
   const { real, ...rest } = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   const edits = parseEdits(rest);
   if (typeof edits === "string") return fail(400, edits);
+  // A photo that was never understood is read again first.
+  const unread = item.name === "New item" && item.category === "other";
   const row = await env.DB.prepare(
-    "UPDATE items SET image_kind = 'pending', image_note = '' WHERE id = ? AND owner = ? AND is_read = 1 AND image_kind != 'pending' RETURNING *",
-  ).bind(item.id, item.owner).first<Row>();
+    "UPDATE items SET image_kind = 'pending', image_note = '', is_read = ?, job = ? WHERE id = ? AND owner = ? AND is_read = 1 AND image_kind != 'pending' RETURNING *",
+  ).bind(unread ? 0 : 1, `${item.id}-${crypto.randomUUID().slice(0, 8)}`, item.id, item.owner).first<Row>();
   if (!row) return fail(409, "This item's image is already being made");
-  await env.ITEMS.create({ id: `${item.id}-${crypto.randomUUID().slice(0, 8)}`, params: { id: item.id, owner: item.owner, edits, real: real === true } });
+  await start(env, row, { edits: unread ? {} : edits, real: real === true });
   return Response.json(view(row), { status: 202 });
 }
 
@@ -91,8 +104,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   if (url.pathname === "/api/items") {
     if (method === "POST") return create(request, env, owner);
     if (method === "GET") {
-      const { results } = await env.DB.prepare("SELECT * FROM items WHERE owner = ? ORDER BY created_at DESC, position DESC")
-        .bind(owner).all<Row>();
+      const list = env.DB.prepare("SELECT * FROM items WHERE owner = ? ORDER BY created_at DESC, position DESC").bind(owner);
+      let { results } = await list.all<Row>();
+      if (await giveUpOnDead(env, results)) ({ results } = await list.all<Row>());
       return Response.json(results.map(view));
     }
     return fail(405, "Method not allowed");
