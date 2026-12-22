@@ -11,7 +11,8 @@
   "d1_databases": [{ "binding": "DB", "database_name": "wardrobe", "migrations_dir": "migrations" }],
   "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "wardrobe-photos" }],
   "ai": { "binding": "AI" },
-  "images": { "binding": "IMAGES" },
+  // Remote in development because the local version cannot remove backgrounds.
+  "images": { "binding": "IMAGES", "remote": true },
   "observability": { "enabled": true },
   // Local development only: simulates a signed-in Cloudflare Access user.
   "access": { "dev": { "aud": "wardrobe-dev", "identity": { "email": "dev@example.com" } } }

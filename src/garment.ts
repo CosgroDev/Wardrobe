@@ -2,60 +2,122 @@ export const CATEGORIES = [
   "shirts", "t-shirts", "knitwear", "outerwear", "trousers", "shorts",
   "dresses", "skirts", "shoes", "accessories", "other",
 ] as const;
+export const FITS = ["", "skinny", "slim", "regular", "relaxed", "oversized"] as const;
+/** Things that are never ironed: these always use the real photo, cut out. */
+export const CUTOUT_CATEGORIES = ["shoes", "accessories"];
 
 const LIMITS = {
   name: 100, colour: 60, pattern: 100, material: 60, brand: 60, size: 30, description: 1000,
 } as const;
+type TextField = keyof typeof LIMITS;
+const TEXT_FIELDS = Object.keys(LIMITS) as TextField[];
 
-export type Field = keyof typeof LIMITS | "category";
+export type Field = TextField | "category" | "fit";
 export type Details = Record<Field, string>;
+/** [top, left, bottom, right], each 0-1000. */
+export type Box = [number, number, number, number];
+export type Reading = Details & { kind: "item" | "label" | "none"; box: Box | null };
 
-const isCategory = (v: unknown) => (CATEGORIES as readonly unknown[]).includes(v);
+const oneOf = (list: readonly string[], v: unknown): v is string => typeof v === "string" && list.includes(v);
 
 /** Validates user edits. Returns only the fields supplied, or an error message. */
 export function parseEdits(input: unknown): Partial<Details> | string {
   if (!input || typeof input !== "object" || Array.isArray(input)) return "Expected a JSON object";
   const body = input as Record<string, unknown>;
   const out: Partial<Details> = {};
-  for (const [field, max] of Object.entries(LIMITS) as [keyof typeof LIMITS, number][]) {
-    if (body[field] === undefined) continue;
-    if (typeof body[field] !== "string") return `${field} must be text`;
-    const value = body[field].trim();
-    if (value.length > max) return `${field} must be ${max} characters or fewer`;
-    out[field] = value;
+  for (const field of TEXT_FIELDS) {
+    const value = body[field];
+    if (value === undefined) continue;
+    if (typeof value !== "string") return `${field} must be text`;
+    if (value.trim().length > LIMITS[field]) return `${field} must be ${LIMITS[field]} characters or fewer`;
+    out[field] = value.trim();
   }
   if (out.name === "") return "Please give the item a name";
   if (body.category !== undefined) {
-    if (!isCategory(body.category)) return "Unknown category";
-    out.category = body.category as string;
+    if (!oneOf(CATEGORIES, body.category)) return "Unknown category";
+    out.category = body.category;
+  }
+  if (body.fit !== undefined) {
+    if (!oneOf(FITS, body.fit)) return "Unknown fit";
+    out.fit = body.fit;
   }
   return out;
 }
 
+function parseBox(value: unknown): Box | null {
+  if (!Array.isArray(value) || value.length !== 4 || !value.every((n) => Number.isFinite(n) && n >= 0 && n <= 1000)) return null;
+  const [top, left, bottom, right] = value as Box;
+  return bottom > top && right > left ? [top, left, bottom, right] : null;
+}
+
 /** Turns the vision model's reply into usable details, whatever it sent back. */
-export function parseDescription(reply: unknown): Details {
+export function parseReading(reply: unknown): Reading {
   let raw: Record<string, unknown> = {};
   try {
     const parsed = typeof reply === "string" ? JSON.parse(reply) : reply;
     if (parsed && typeof parsed === "object") raw = parsed as Record<string, unknown>;
   } catch { /* fall through to blank details the user can fill in */ }
-  const text = (f: keyof typeof LIMITS) =>
-    typeof raw[f] === "string" ? raw[f].trim().slice(0, LIMITS[f]) : "";
+  const text = Object.fromEntries(TEXT_FIELDS.map((f) => {
+    const value = typeof raw[f] === "string" ? raw[f].trim().slice(0, LIMITS[f]) : "";
+    return [f, /^(unknown|none|n\/a|not visible)$/i.test(value) ? "" : value];
+  })) as Record<TextField, string>;
+  // The model guesses brands from styling, so keep a brand or size only if it also transcribed it from the photo.
+  const squash = (v: unknown) => (typeof v === "string" ? v.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "") : "");
+  const seen = squash(raw.legible_text);
+  for (const field of ["brand", "size"] as const) if (!seen.includes(squash(text[field]))) text[field] = "";
+  if (/\bfit$/i.test(text.brand)) text.brand = ""; // "Slim fit" on a label is not a brand
+  const fibre = typeof raw.fibre_content === "string" && /\d\s*%/.test(raw.fibre_content) ? raw.fibre_content.trim().slice(0, LIMITS.material) : "";
+  // A label close-up says nothing reliable about fabric unless it prints the fibre content.
+  text.material = fibre || (raw.kind === "label" ? "" : text.material);
+  const printedFit = String(raw.legible_text ?? "").match(/\b(skinny|slim|regular|relaxed|oversized)\s+fit\b/i)?.[1].toLowerCase();
   return {
-    name: text("name") || "New item",
-    category: isCategory(raw.category) ? (raw.category as string) : "other",
-    colour: text("colour"), pattern: text("pattern"), material: text("material"),
-    brand: text("brand"), size: text("size"), description: text("description"),
+    ...text,
+    name: text.name || "New item",
+    category: oneOf(CATEGORIES, raw.category) ? raw.category : "other",
+    fit: printedFit ?? (oneOf(FITS, raw.fit) ? raw.fit : ""),
+    kind: raw.kind === "label" || raw.kind === "none" ? raw.kind : "item",
+    box: parseBox(raw.detail_box),
   };
 }
 
-export function pressedPrompt(d: Details): string {
+/** A square crop, in pixels, around a detail with some context. Null when it would be most of the photo anyway. */
+export function cropFor(box: Box | null, width: number, height: number) {
+  if (!box) return null;
+  const [top, left, bottom, right] = box;
+  const shortest = Math.min(width, height);
+  const wanted = 1.35 * Math.max(((right - left) / 1000) * width, ((bottom - top) / 1000) * height);
+  const size = Math.round(Math.min(Math.max(wanted, shortest * 0.25), shortest));
+  if (size > shortest * 0.85) return null;
+  const place = (centre: number, full: number) => Math.round(Math.min(Math.max(centre - size / 2, 0), full - size));
+  return {
+    left: place(((left + right) / 2000) * width, width),
+    top: place(((top + bottom) / 2000) * height, height),
+    width: size, height: size,
+  };
+}
+
+export function pressedPrompt(d: Details, hasCloseUp: boolean, corrections = ""): string {
   const facts = [d.name, d.colour, d.pattern, d.material].filter(Boolean).join(", ");
-  return `Professional e-commerce product photograph of the exact item in image 0 (${facts}). ${d.description} ` +
-    "Clean, freshly ironed and pressed with no wrinkles or creases, neatly fastened if it has fastenings, " +
-    "displayed front-facing and symmetrical, whole item visible and centred with a margin on every side. " +
-    "Keep the same type of item and the same cut, sleeve length and neckline; long sleeves stay full length to the cuff. Preserve the exact colour and shade, pattern, " +
-    "fabric, buttons, pockets, logos and printed text of the original, and correct for dim or tinted lighting. " +
-    "Remove the original background, any person and all other objects. " +
-    "Pure plain white background, soft even studio lighting. No hanger, no mannequin, no added text.";
+  return `Photo retouch of the exact item in image 0: ${facts}. ${d.description} ` +
+    (hasCloseUp ? "Image 1 is a close-up of a detail on the same item: copy that detail exactly, at its original size and position. " : "") +
+    (corrections ? `An earlier attempt had these mistakes, avoid them: ${corrections} ` : "") +
+    "Clean, freshly ironed and pressed, no wrinkles or creases, neatly fastened if it has fastenings, laid flat, " +
+    "front-facing and symmetrical, whole item visible and centred with a margin on every side. " +
+    "Keep the same type, cut, sleeve or leg length and neckline. Reproduce colours, pattern scale and spacing, " +
+    "fabric texture, seams, buttons, pockets, wear, logos and lettering exactly; do not add, remove or restyle anything. " +
+    "Correct for dim or tinted lighting. Pure plain white background, soft even studio lighting. " +
+    "No hanger, no mannequin, no person.";
+}
+
+/** True when the item touches the frame: a real margin is near-white all the way round. */
+export function touchesEdge(rgba: Uint8Array, width: number, height: number): boolean {
+  let dark = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (x > 0 && y > 0 && x < width - 1 && y < height - 1) continue;
+      const i = (y * width + x) * 4;
+      if (Math.min(rgba[i], rgba[i + 1], rgba[i + 2]) < 200) dark++;
+    }
+  }
+  return dark > 2;
 }

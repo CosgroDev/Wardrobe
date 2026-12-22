@@ -16,12 +16,16 @@ button:disabled, .busy { opacity: .55; cursor: wait; }
 #filters { display: flex; gap: .5rem; overflow-x: auto; padding: 4px 4px 1rem; }
 #filters button { white-space: nowrap; }
 #filters [aria-pressed=true] { background: var(--ink); color: #fff; border-color: var(--ink); }
-#grid { list-style: none; margin: 0; padding: 0; display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr)); }
-@media (min-width: 700px) { #grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); } }
-#grid button { width: 100%; height: 100%; padding: 0; overflow: hidden; text-align: left; display: flex; flex-direction: column; }
+#grid { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
+@media (min-width: 700px) { #grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); } }
+#grid li { min-width: 0; }
+#grid button { position: relative; width: 100%; height: 100%; padding: 0; overflow: hidden; text-align: left; display: flex; flex-direction: column; font-size: .8125rem; line-height: 1.35; }
 #grid img { width: 100%; aspect-ratio: 1; object-fit: contain; background: #fff; }
-#grid span { padding: 0 .8rem; } #grid .name { font-weight: 600; padding-top: .5rem; }
-#grid .meta { color: var(--muted); font-size: .875rem; padding-bottom: .8rem; }
+#grid .pending img { opacity: .45; }
+#grid .name, #grid .meta { padding: 0 .5rem; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#grid .name { font-weight: 600; padding-top: .3rem; }
+#grid .meta { color: var(--muted); font-size: .75rem; padding-bottom: .5rem; }
+#grid .badge { position: absolute; top: .3rem; left: .3rem; padding: .05rem .4rem; border-radius: 4px; background: var(--ink); color: #fff; font-size: .75rem; }
 #empty { color: var(--muted); text-align: center; padding: 3rem 1rem; }
 dialog { width: min(860px, calc(100% - 1rem)); max-height: calc(100dvh - 1rem); border: 0; border-radius: 12px; padding: 1.25rem; color: inherit; }
 dialog::backdrop { background: #0008; }
@@ -33,4 +37,5 @@ dialog::backdrop { background: #0008; }
 .fields label { display: block; font-size: .875rem; color: var(--muted); min-width: 0; }
 input, select, textarea { display: block; width: 100%; font: inherit; font-size: 1rem; color: var(--ink); background: #fff; border: 1px solid #b9c1c3; border-radius: 6px; padding: .5rem .6rem; min-height: 44px; }
 .row { display: flex; gap: .5rem; flex-wrap: wrap; } .actions span { flex: 1; }
+#note { color: var(--muted); font-size: .875rem; margin: 0 0 .75rem; }
 #error { color: #a3271f; min-height: 1.5em; margin: .5rem 0; }

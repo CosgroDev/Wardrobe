@@ -1,16 +1,17 @@
-import { describe, press, shrink } from "./ai.ts";
-import { parseDescription, parseEdits, type Details } from "./garment.ts";
+import { GOOD_SCORE, cutOut, forVision, press, read } from "./ai.ts";
+import { CUTOUT_CATEGORIES, parseEdits, parseReading, type Box, type Details } from "./garment.ts";
 
 const MAX_UPLOAD = 10 * 1024 * 1024;
 
 type Row = Details & {
   id: string; owner: string; status: "draft" | "saved";
   original_key: string; clean_key: string | null; created_at: string;
+  image_kind: "pending" | "pressed" | "cutout" | "failed"; image_note: string; detail_box: string;
 };
 
 const fail = (status: number, error: string) => Response.json({ error }, { status });
 
-const view = ({ owner, original_key, clean_key, ...item }: Row) => ({
+const view = ({ owner, original_key, clean_key, detail_box, ...item }: Row) => ({
   ...item,
   original_url: `/api/items/${item.id}/original`,
   // The key changes with each regeneration, so it doubles as a cache-buster.
@@ -19,24 +20,6 @@ const view = ({ owner, original_key, clean_key, ...item }: Row) => ({
 
 const find = (env: Env, id: string, owner: string) =>
   env.DB.prepare("SELECT * FROM items WHERE id = ? AND owner = ?").bind(id, owner).first<Row>();
-
-/** Makes and stores a pressed image. Returns null if the model fails or refuses. */
-async function makeClean(env: Env, id: string, small: ArrayBuffer, details: Details) {
-  try {
-    // The model's output filter sometimes flags ordinary clothes. Results vary per run, so try once more.
-    const image = await press(env, small, details).catch((error) => {
-      if (!String(error).includes("3030")) throw error;
-      console.warn("press flagged, retrying once", id);
-      return press(env, small, details);
-    });
-    const key = `${id}/clean/${crypto.randomUUID()}`;
-    await env.PHOTOS.put(key, image, { httpMetadata: { contentType: "image/jpeg" } });
-    return key;
-  } catch (error) {
-    console.error("press failed", id, error);
-    return null;
-  }
-}
 
 async function create(request: Request, env: Env, owner: string) {
   const type = request.headers.get("content-type") ?? "";
@@ -48,28 +31,41 @@ async function create(request: Request, env: Env, owner: string) {
 
   let small: ArrayBuffer;
   try {
-    small = await shrink(env, photo);
+    small = await forVision(env, photo);
   } catch (error) {
-    console.error("shrink failed", error);
+    console.error("unreadable photo", error);
     return fail(422, "That file could not be read as a photo");
   }
+  let understood = true;
+  const found = await read(env, small).catch((error) => {
+    console.error("read failed", error);
+    understood = false;
+    return parseReading(null);
+  });
+  if (found.kind === "none") return fail(422, "No clothing found in that photo");
+  if (found.kind === "label") return addLabel(request, env, owner, found);
 
   const id = crypto.randomUUID();
   const originalKey = `${id}/original`;
   await env.PHOTOS.put(originalKey, photo, { httpMetadata: { contentType: type } });
-
-  const details = await describe(env, small).catch((error) => {
-    console.error("describe failed", id, error);
-    return parseDescription(null);
-  });
-  const cleanKey = await makeClean(env, id, small, details);
-
   const row = await env.DB.prepare(
-    `INSERT INTO items (id, owner, name, category, colour, pattern, material, brand, description, original_key, clean_key)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-  ).bind(id, owner, details.name, details.category, details.colour, details.pattern, details.material,
-    details.brand, details.description, originalKey, cleanKey).first<Row>();
+    `INSERT INTO items (id, owner, status, name, category, colour, pattern, material, brand, size, fit, description, detail_box, original_key)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+  ).bind(id, owner, understood ? "saved" : "draft", found.name, found.category, found.colour, found.pattern, found.material,
+    found.brand, found.size, found.fit, found.description, found.box ? JSON.stringify(found.box) : "", originalKey).first<Row>();
   return Response.json(view(row!), { status: 201 });
+}
+
+/** A label photo adds its size, brand, fabric and fit to the item photographed just before it. */
+async function addLabel(request: Request, env: Env, owner: string, label: Details) {
+  const after = new URL(request.url).searchParams.get("after");
+  const item = after && (await find(env, after, owner));
+  if (!item) return fail(422, "That looks like a label. Add it together with, and after, a photo of the item");
+  const row = await env.DB.prepare(
+    "UPDATE items SET size = ?, brand = ?, material = ?, fit = ? WHERE id = ? AND owner = ? RETURNING *",
+  ).bind(label.size || item.size, label.brand || item.brand, label.material || item.material, label.fit || item.fit,
+    item.id, owner).first<Row>();
+  return row ? Response.json(view(row)) : fail(404, "Item not found");
 }
 
 async function save(request: Request, env: Env, item: Row) {
@@ -78,23 +74,53 @@ async function save(request: Request, env: Env, item: Row) {
   // Column names come from parseEdits' fixed list, never from the request.
   const fields = Object.keys(edits) as (keyof Details)[];
   const row = await env.DB.prepare(
-    `UPDATE items SET ${["status = 'saved'", ...fields.map((f) => `${f} = ?`)].join(", ")} WHERE id = ? AND owner = ? RETURNING *`,
+    `UPDATE items SET ${["status = 'saved'", "image_note = ''", ...fields.map((f) => `${f} = ?`)].join(", ")} WHERE id = ? AND owner = ? RETURNING *`,
   ).bind(...fields.map((f) => edits[f]!), item.id, item.owner).first<Row>();
   return row ? Response.json(view(row)) : fail(404, "Item not found");
 }
 
-async function regenerate(request: Request, env: Env, item: Row) {
-  const edits = parseEdits(await request.json().catch(() => null));
+/** Makes the item's wardrobe image: pressed by AI, or the real photo cut out. */
+async function makeImage(request: Request, env: Env, item: Row) {
+  const { real, ...rest } = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+  const edits = parseEdits(rest);
   if (typeof edits === "string") return fail(400, edits);
-  const original = await env.PHOTOS.get(item.original_key);
-  if (!original) return fail(404, "The original photo is missing");
-  const small = await shrink(env, await original.arrayBuffer());
-  const key = await makeClean(env, item.id, small, { ...item, ...edits });
-  if (!key) return fail(502, "The AI could not make an image this time. Please try again.");
-  const row = await env.DB.prepare("UPDATE items SET clean_key = ? WHERE id = ? AND owner = ? RETURNING *")
-    .bind(key, item.id, item.owner).first<Row>();
+  const stored = await env.PHOTOS.get(item.original_key);
+  if (!stored) return fail(404, "The original photo is missing");
+  const original = await stored.arrayBuffer();
+  const details = { ...item, ...edits };
+
+  let image: ArrayBuffer | Uint8Array | null = null;
+  let kind: Row["image_kind"] = "failed";
+  let note = "";
+  if (real !== true && !CUTOUT_CATEGORIES.includes(details.category)) {
+    const box = item.detail_box ? (JSON.parse(item.detail_box) as Box) : null;
+    const best = await press(env, original, details, box).catch((error) => {
+      console.error("press failed", item.id, error);
+      return null;
+    });
+    if (best) {
+      image = best.image;
+      kind = "pressed";
+      if (best.score < GOOD_SCORE) note = best.differences;
+    }
+  }
+  if (!image) {
+    try {
+      image = await cutOut(env, original);
+      kind = "cutout";
+    } catch (error) {
+      console.error("cut-out failed", item.id, error);
+    }
+  }
+  if (!image && item.clean_key) return fail(502, "A new image could not be made, so the current one was kept. Please try again.");
+
+  const key = image && `${item.id}/clean/${crypto.randomUUID()}`;
+  if (image && key) await env.PHOTOS.put(key, image, { httpMetadata: { contentType: "image/jpeg" } });
+  const row = await env.DB.prepare(
+    "UPDATE items SET clean_key = ?, image_kind = ?, image_note = ? WHERE id = ? AND owner = ? RETURNING *",
+  ).bind(key, kind, note, item.id, item.owner).first<Row>();
   if (!row) {
-    await env.PHOTOS.delete(key);
+    if (key) await env.PHOTOS.delete(key);
     return fail(404, "Item not found");
   }
   if (item.clean_key) await env.PHOTOS.delete(item.clean_key);
@@ -138,13 +164,13 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
     return fail(405, "Method not allowed");
   }
 
-  const match = url.pathname.match(/^\/api\/items\/([0-9a-f-]{36})(?:\/(original|clean|regenerate))?$/);
+  const match = url.pathname.match(/^\/api\/items\/([0-9a-f-]{36})(?:\/(original|clean|image))?$/);
   const item = match && (await find(env, match[1], owner));
   if (!item) return fail(404, "Item not found");
   switch (`${method} ${match[2] ?? ""}`) {
     case "PATCH ": return save(request, env, item);
     case "DELETE ": return remove(env, item);
-    case "POST regenerate": return regenerate(request, env, item);
+    case "POST image": return makeImage(request, env, item);
     case "GET original": return photo(env, item.original_key);
     case "GET clean": return photo(env, item.clean_key);
     default: return fail(405, "Method not allowed");

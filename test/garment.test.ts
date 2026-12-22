@@ -1,32 +1,76 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseDescription, parseEdits, pressedPrompt } from "../src/garment.ts";
+import { cropFor, parseEdits, parseReading, pressedPrompt, touchesEdge } from "../src/garment.ts";
 
 test("edits are trimmed and unknown fields dropped", () => {
-  assert.deepEqual(parseEdits({ name: " Blue shirt ", category: "shirts", owner: "x" }), { name: "Blue shirt", category: "shirts" });
+  assert.deepEqual(parseEdits({ name: " Blue shirt ", category: "shirts", fit: "slim", owner: "x" }),
+    { name: "Blue shirt", category: "shirts", fit: "slim" });
 });
 
 test("bad edits are rejected", () => {
-  for (const bad of [null, [], { name: " " }, { name: 3 }, { category: "hats" }, { size: "x".repeat(31) }])
+  for (const bad of [null, [], { name: " " }, { name: 3 }, { category: "hats" }, { fit: "baggy" }, { size: "x".repeat(31) }])
     assert.equal(typeof parseEdits(bad), "string");
 });
 
-test("a usable description is kept", () => {
-  const d = parseDescription('{"name":"Mustard tee","category":"t-shirts","colour":"mustard"}');
-  assert.equal(d.name, "Mustard tee");
-  assert.equal(d.category, "t-shirts");
-  assert.equal(d.material, "");
+test("a usable reading is kept", () => {
+  const r = parseReading('{"kind":"item","name":"Mustard tee","category":"t-shirts","fit":"slim","brand":"Unknown","size":"M","legible_text":"M","detail_box":[10,20,30,40]}');
+  assert.equal(r.name, "Mustard tee");
+  assert.equal(r.fit, "slim");
+  assert.equal(r.size, "M");
+  assert.equal(r.brand, "");
+  assert.deepEqual(r.box, [10, 20, 30, 40]);
 });
 
-test("a broken description falls back to blanks", () => {
-  for (const bad of ["not json", null, undefined, '{"category":"hats"}']) {
-    const d = parseDescription(bad);
-    assert.equal(d.name, "New item");
-    assert.equal(d.category, "other");
+test("brand and size only count if they were read from the photo", () => {
+  const brand = (brand: string, legible_text: string) => parseReading({ brand, legible_text }).brand;
+  assert.equal(brand("Adidas", ""), "");
+  assert.equal(brand("Slim Fit", "M SLIM FIT"), "");
+  assert.equal(brand("Levin & Co", "LEVIN & CO W32 L34"), "Levin & Co");
+  assert.equal(parseReading({ size: "W32 L34", legible_text: "LEVIN & CO\nW32 L34" }).size, "W32 L34");
+  assert.equal(parseReading({ size: "L", legible_text: "" }).size, "");
+});
+
+test("a fit printed on the label beats the model's guess", () => {
+  assert.equal(parseReading({ fit: "regular", legible_text: "M SLIM\nFIT" }).fit, "slim");
+  assert.equal(parseReading({ fit: "relaxed", legible_text: "M" }).fit, "relaxed");
+});
+
+test("printed fibre content wins, and a label's own fabric is ignored", () => {
+  assert.equal(parseReading({ kind: "label", material: "polyester" }).material, "");
+  assert.equal(parseReading({ kind: "label", material: "polyester", fibre_content: "98% cotton" }).material, "98% cotton");
+  assert.equal(parseReading({ kind: "item", material: "wool", fibre_content: "" }).material, "wool");
+});
+
+test("a broken reading falls back to blanks", () => {
+  for (const bad of ["not json", null, undefined, '{"category":"hats","fit":7,"detail_box":[5,5,1,1]}']) {
+    const r = parseReading(bad);
+    assert.equal(r.name, "New item");
+    assert.equal(r.category, "other");
+    assert.equal(r.fit, "");
+    assert.equal(r.kind, "item");
+    assert.equal(r.box, null);
   }
 });
 
-test("the prompt names the item", () => {
-  const prompt = pressedPrompt(parseDescription({ name: "Mustard tee", colour: "mustard", description: "Short-sleeved." }));
-  assert.match(prompt, /\(Mustard tee, mustard\)\. Short-sleeved\./);
+test("crops stay square and inside the photo", () => {
+  for (const box of [[0, 0, 50, 50], [950, 950, 1000, 1000], [400, 500, 480, 620]] as [number, number, number, number][]) {
+    const c = cropFor(box, 1200, 1600)!;
+    assert.equal(c.width, c.height);
+    assert.ok(c.left >= 0 && c.top >= 0 && c.left + c.width <= 1200 && c.top + c.height <= 1600);
+  }
+  assert.equal(cropFor([0, 0, 1000, 1000], 1200, 1600), null);
+  assert.equal(cropFor(null, 1200, 1600), null);
+});
+
+test("an item running off the frame is spotted", () => {
+  const white = new Uint8Array(8 * 8 * 4).fill(255);
+  assert.equal(touchesEdge(white, 8, 8), false);
+  const cut = white.slice();
+  for (let x = 2; x < 6; x++) cut.fill(40, (7 * 8 + x) * 4, (7 * 8 + x) * 4 + 3);
+  assert.equal(touchesEdge(cut, 8, 8), true);
+});
+
+test("the prompt carries the description, close-up and corrections", () => {
+  const p = pressedPrompt(parseReading({ name: "Mustard tee", description: "Short-sleeved." }), true, "Logo missing.");
+  assert.match(p, /Mustard tee\. Short-sleeved\. Image 1 is a close-up.*Logo missing\./);
 });

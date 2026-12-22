@@ -11,8 +11,8 @@
 <body>
   <header>
     <h1>Wardrobe</h1>
-    <label class="button primary">Add item
-      <input id="file" type="file" accept="image/*" class="hidden-input">
+    <label class="button primary">Add photos
+      <input id="file" type="file" accept="image/*" multiple class="hidden-input">
     </label>
   </header>
   <main>
@@ -28,9 +28,11 @@
       <div class="columns">
         <div>
           <img id="preview" alt="">
+          <p id="note"></p>
           <div class="row">
             <button type="button" id="toggle">Show original</button>
-            <button type="button" id="regenerate">Redo image</button>
+            <button type="button" id="redo">Redo image</button>
+            <button type="button" id="real">Use real photo</button>
           </div>
         </div>
         <div class="fields">
@@ -40,10 +42,13 @@
             <label>Colour <input name="colour" maxlength="60"></label>
             <label>Material <input name="material" maxlength="60"></label>
           </div>
-          <label>Pattern <input name="pattern" maxlength="100"></label>
           <div class="pair">
             <label>Brand <input name="brand" maxlength="60"></label>
+            <label>Pattern <input name="pattern" maxlength="100"></label>
+          </div>
+          <div class="pair">
             <label>Size <input name="size" maxlength="30"></label>
+            <label>Fit <select name="fit"></select></label>
           </div>
           <label>Description <textarea name="description" rows="4" maxlength="1000"></textarea></label>
         </div>
