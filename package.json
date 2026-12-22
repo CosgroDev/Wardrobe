@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler d1 migrations apply DB --local && wrangler dev",
+    "dev": "wrangler d1 migrations apply DB --local && wrangler dev --name wardrobe-dev",
     "typecheck": "wrangler types && tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy"

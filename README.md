@@ -17,6 +17,7 @@ automatic: each item is described, given a clean image on white, and filed by ca
 | Resizing, close-ups and background removal | Images |
 | Descriptions and checking | Workers AI, Gemma 4 26B |
 | Pressed images | AI Gateway, OpenAI GPT Image 2.6 Sunburst (backup: Workers AI, FLUX.2 klein 4B) |
+| Reading and pressing in the background | Workflows |
 | Sign-in | Access |
 
 Each signed-in email address has its own wardrobe. Without Access in front, the API refuses every request.

@@ -8,9 +8,7 @@ let items = [];
 let filter = "all";
 let current = null;
 let showOriginal = false;
-const pressing = new Set();
-const queue = [];
-let workers = 0;
+let polling = 0;
 
 async function api(path, options) {
   let response;
@@ -38,14 +36,15 @@ function el(tag, props, ...children) {
   return node;
 }
 
-const needsCheck = (i) => i.status === "draft" || i.image_note !== "" || i.image_kind === "failed";
+const working = (i) => !i.is_read || i.image_kind === "pending";
+const needsCheck = (i) => !working(i) && (i.status === "draft" || i.image_note !== "" || i.image_kind === "failed");
 
 function render() {
   const groups = [["all", "All", items]];
   const check = items.filter(needsCheck);
   if (check.length) groups.push(["check", "To check", check]);
   for (const c of CATEGORIES) {
-    const list = items.filter((i) => i.category === c);
+    const list = items.filter((i) => i.is_read && i.category === c);
     if (list.length) groups.push([c, label(c), list]);
   }
   if (!groups.some(([key]) => key === filter)) filter = "all";
@@ -58,9 +57,8 @@ function render() {
 
   const shown = groups.find(([key]) => key === filter)[2];
   $("grid").replaceChildren(...shown.map((item) => {
-    const working = pressing.has(item.id);
-    const badge = working ? "Pressing…" : needsCheck(item) ? "Check" : "";
-    return el("li", {}, el("button", { type: "button", className: working ? "pending" : "", title: item.name, onclick: () => open(item.id) },
+    const badge = !item.is_read ? "Reading…" : working(item) ? "Pressing…" : needsCheck(item) ? "Check" : "";
+    return el("li", {}, el("button", { type: "button", className: working(item) ? "pending" : "", disabled: !item.is_read, title: item.name, onclick: () => open(item.id) },
       el("img", { src: item.clean_url ?? item.original_url, alt: "", loading: "lazy" }),
       ...(badge ? [el("span", { className: "badge", textContent: badge })] : []),
       el("span", { className: "name", textContent: item.name }),
@@ -73,13 +71,12 @@ function render() {
 
 function showImage() {
   const original = showOriginal || !current.clean_url;
-  const working = pressing.has(current.id);
   $("preview").src = original ? current.original_url : current.clean_url;
   $("preview").alt = `${current.name}, ${original ? "original photo" : "wardrobe image"}`;
   $("toggle").textContent = original ? "Show wardrobe image" : "Show original";
   $("toggle").disabled = !current.clean_url;
-  $("redo").disabled = $("real").disabled = working;
-  $("note").textContent = working ? "Making the wardrobe image…"
+  $("redo").disabled = $("real").disabled = working(current);
+  $("note").textContent = working(current) ? "Making the wardrobe image. You can close this and carry on."
     : current.image_note ? `This image may not match your photo: ${current.image_note}`
     : current.image_kind === "failed" ? "An image could not be made, so your original photo is shown."
     : current.image_kind === "cutout" ? "This is your real photo with the background removed."
@@ -139,29 +136,27 @@ async function toJpeg(file) {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("That photo could not be converted."))), "image/jpeg", 0.9));
 }
 
-/** Makes images in the background, four items at a time. */
-function makeLater(id) {
-  if (pressing.has(id)) return;
-  pressing.add(id);
-  queue.push(id);
-  if (workers < 4) work();
+/** The work happens on the server; this just shows progress while the page is open. */
+function follow() {
+  clearTimeout(polling);
+  if (items.some(working)) polling = setTimeout(refresh, 4000);
 }
 
-async function work() {
-  workers++;
-  while (queue.length) {
-    const id = queue.shift();
-    try {
-      if (items.some((i) => i.id === id)) replace(await api(`/api/items/${id}/image`, sendJson("POST", {})));
-    } catch (error) {
-      notify(`${items.find((i) => i.id === id)?.name ?? "An item"}: ${error.message}`);
+async function refresh() {
+  try {
+    const latest = await api("/api/items");
+    if (JSON.stringify(latest) !== JSON.stringify(items)) {
+      items = latest;
+      if (current) {
+        current = items.find((i) => i.id === current.id) ?? current;
+        showImage();
+      }
+      render();
     }
-    pressing.delete(id);
-    render();
-    if (current?.id === id) showImage();
-  }
-  workers--;
+  } catch { /* offline for a moment: try again next time */ }
+  follow();
 }
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 
 $("file").onchange = async ({ target }) => {
   // Oldest first, so a label photo follows the item it belongs to.
@@ -170,26 +165,19 @@ $("file").onchange = async ({ target }) => {
   target.disabled = true;
   target.parentElement.classList.add("busy");
   const problems = [];
-  let previous = "";
-  for (const [n, file] of files.entries()) {
-    notify(`Reading photo ${n + 1} of ${files.length}…`);
+  const batch = crypto.randomUUID();
+  for (const [position, file] of files.entries()) {
+    notify(`Uploading photo ${position + 1} of ${files.length}. Keep this page open until they are all uploaded.`);
     try {
       const body = await toJpeg(file);
-      const item = await api(`/api/items?after=${previous}`, { method: "POST", headers: { "content-type": "image/jpeg" }, body });
-      if (items.some((i) => i.id === item.id)) {
-        replace(item);
-      } else {
-        items.unshift(item);
-        previous = item.id;
-        makeLater(item.id);
-      }
+      items.unshift(await api(`/api/items?batch=${batch}&position=${position}`, { method: "POST", headers: { "content-type": "image/jpeg" }, body }));
       render();
+      follow();
     } catch (error) {
-      previous = "";
       problems.push(`${file.name}: ${error.message}`);
     }
   }
-  notify(problems.join(". "));
+  notify(problems.length ? `Not uploaded: ${problems.join(". ")}` : "All uploaded. You can close this page and the rest will carry on by itself.");
   target.value = "";
   target.disabled = false;
   target.parentElement.classList.remove("busy");
@@ -205,10 +193,11 @@ $("form").onsubmit = (event) => {
   });
 };
 
-const remake = (button, real) => busy(button, "Working…", async () => {
+const remake = (button, real) => busy(button, "Starting…", async () => {
   replace(await api(`/api/items/${current.id}/image`, sendJson("POST", { ...formValues(), real })));
   showOriginal = false;
   render();
+  follow();
 });
 $("redo").onclick = () => remake($("redo"), false);
 $("real").onclick = () => remake($("real"), true);
@@ -232,9 +221,8 @@ $("form").elements.fit.append(...FITS.map((f) => el("option", { value: f, textCo
 $("form").elements.category.append(...CATEGORIES.map((c) => el("option", { value: c, textContent: label(c) })));
 try {
   items = await api("/api/items");
-  // Picks up anything left unfinished if the page was closed part-way.
-  items.filter((i) => i.image_kind === "pending").forEach((i) => makeLater(i.id));
   render();
+  follow();
 } catch (error) {
   notify(error.message);
 }

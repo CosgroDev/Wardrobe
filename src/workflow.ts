@@ -1,0 +1,120 @@
+import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
+import { GOOD_SCORE, cutOut, forVision, press, read } from "./ai.ts";
+import { CUTOUT_CATEGORIES, parseReading, type Box, type Details } from "./garment.ts";
+import { find, remove, type Row } from "./items.ts";
+
+export type Job = { id: string; owner: string; edits?: Partial<Details>; real?: boolean };
+
+const STEP = { retries: { limit: 1, delay: "5 seconds" }, timeout: "5 minutes" } as const;
+
+/** Reads a new photo if needed, then makes its wardrobe image. Keeps going whether or not the page is open. */
+export class ItemWorkflow extends WorkflowEntrypoint<Env, Job> {
+  async run({ payload: job }: Readonly<WorkflowEvent<Job>>, step: WorkflowStep) {
+    try {
+      const kind = await step.do("read photo", STEP, () => readPhoto(this.env, job));
+      if (kind === "label") {
+        // The item this label belongs to may still be being read.
+        for (let i = 0; i < 24 && !(await step.do(`earlier photos read ${i}`, () => earlierRead(this.env, job))); i++) {
+          await step.sleep(`wait ${i}`, "5 seconds");
+        }
+        await step.do("add label to item", () => addLabel(this.env, job));
+      }
+      if (kind === "item") await step.do("make image", STEP, () => makeImage(this.env, job));
+    } catch (error) {
+      console.error("item failed", job.id, String(error));
+      await step.do("mark failed", () => giveUp(this.env, job, "Something went wrong with this photo. Try “Redo image”, or delete it and add it again."));
+    }
+  }
+}
+
+async function giveUp(env: Env, job: Job, note: string) {
+  await env.DB.prepare(
+    "UPDATE items SET is_read = 1, image_note = ?, image_kind = CASE WHEN clean_key IS NULL THEN 'failed' ELSE 'pressed' END WHERE id = ? AND owner = ?",
+  ).bind(note, job.id, job.owner).run();
+}
+
+async function original(env: Env, item: Row): Promise<ArrayBuffer> {
+  const stored = await env.PHOTOS.get(item.original_key);
+  if (!stored) throw new Error("The original photo is missing");
+  return stored.arrayBuffer();
+}
+
+async function readPhoto(env: Env, job: Job): Promise<"item" | "label" | "none"> {
+  const item = await find(env, job.id, job.owner);
+  if (!item) return "none"; // deleted meanwhile
+  if (item.is_read) return "item";
+  let understood = true;
+  const found = await read(env, await forVision(env, await original(env, item))).catch((error) => {
+    console.error("read failed", item.id, String(error));
+    understood = false;
+    return parseReading(null);
+  });
+  if (found.kind === "none") {
+    await giveUp(env, job, "No clothing was found in this photo.");
+    return "none";
+  }
+  // A label stays unread until it has been matched up, so it is never mistaken for an item.
+  await env.DB.prepare(
+    `UPDATE items SET is_read = ?, status = ?, name = ?, category = ?, colour = ?, pattern = ?, material = ?, brand = ?, size = ?,
+     fit = ?, description = ?, detail_box = ? WHERE id = ? AND owner = ?`,
+  ).bind(found.kind === "item" ? 1 : 0, understood ? "saved" : "draft", found.kind === "label" ? "Label" : found.name,
+    found.category, found.colour, found.pattern, found.material, found.brand, found.size, found.fit, found.description,
+    found.box ? JSON.stringify(found.box) : "", item.id, item.owner).run();
+  return found.kind;
+}
+
+/** True once every earlier photo in the same upload has been dealt with. */
+async function earlierRead(env: Env, job: Job): Promise<boolean> {
+  const waiting = await env.DB.prepare(
+    `SELECT 1 FROM items a JOIN items me ON me.id = ? WHERE a.owner = ? AND a.owner = me.owner AND a.batch = me.batch
+     AND a.position < me.position AND a.is_read = 0 LIMIT 1`,
+  ).bind(job.id, job.owner).first();
+  return waiting === null;
+}
+
+/** A label adds its size, brand, fabric and fit to the item photographed just before it, then goes away. */
+async function addLabel(env: Env, job: Job) {
+  const label = await find(env, job.id, job.owner);
+  if (!label) return;
+  const item = await env.DB.prepare(
+    `SELECT * FROM items WHERE owner = ? AND batch = ? AND position < ? AND is_read = 1 AND image_kind != 'failed'
+     ORDER BY position DESC LIMIT 1`,
+  ).bind(label.owner, label.batch, label.position).first<Row>();
+  if (!item) return giveUp(env, job, "This looks like a label, but there was no item before it. Add the item and its label together.");
+  await env.DB.prepare("UPDATE items SET size = ?, brand = ?, material = ?, fit = ? WHERE id = ? AND owner = ?")
+    .bind(label.size || item.size, label.brand || item.brand, label.material || item.material, label.fit || item.fit,
+      item.id, item.owner).run();
+  await remove(env, label);
+}
+
+/** Pressed by AI, or the real photo cut out. */
+async function makeImage(env: Env, job: Job) {
+  const item = await find(env, job.id, job.owner);
+  if (!item) return;
+  const photo = await original(env, item);
+  const details = { ...item, ...job.edits };
+  let image: ArrayBuffer | Uint8Array | null = null;
+  let kind: Row["image_kind"] = "failed";
+  let note = "";
+  if (!job.real && !CUTOUT_CATEGORIES.includes(details.category)) {
+    const best = await press(env, photo, details, item.detail_box ? (JSON.parse(item.detail_box) as Box) : null).catch((error) => {
+      console.error("press failed", item.id, String(error));
+      return null;
+    });
+    if (best) {
+      image = best.image;
+      kind = "pressed";
+      if (best.score < GOOD_SCORE) note = best.differences;
+    }
+  }
+  if (!image) {
+    image = await cutOut(env, photo);
+    kind = "cutout";
+  }
+  const key = `${item.id}/clean/${crypto.randomUUID()}`;
+  await env.PHOTOS.put(key, image, { httpMetadata: { contentType: "image/jpeg" } });
+  const updated = await env.DB.prepare("UPDATE items SET clean_key = ?, image_kind = ?, image_note = ? WHERE id = ? AND owner = ? RETURNING id")
+    .bind(key, kind, note, item.id, item.owner).first();
+  const unused = updated ? item.clean_key : key;
+  if (unused) await env.PHOTOS.delete(unused);
+}

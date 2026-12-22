@@ -1,27 +1,19 @@
-import { GOOD_SCORE, cutOut, forVision, press, read } from "./ai.ts";
 import { signedInEmail } from "./auth.ts";
+import { parseEdits, type Details } from "./garment.ts";
+import { find, remove, type Row } from "./items.ts";
 import { page } from "./pages.ts";
-import { CUTOUT_CATEGORIES, parseEdits, parseReading, type Box, type Details } from "./garment.ts";
+export { ItemWorkflow } from "./workflow.ts";
 
 const MAX_UPLOAD = 10 * 1024 * 1024;
 
-type Row = Details & {
-  id: string; owner: string; status: "draft" | "saved";
-  original_key: string; clean_key: string | null; created_at: string;
-  image_kind: "pending" | "pressed" | "cutout" | "failed"; image_note: string; detail_box: string;
-};
-
 const fail = (status: number, error: string) => Response.json({ error }, { status });
 
-const view = ({ owner, original_key, clean_key, detail_box, ...item }: Row) => ({
+const view = ({ owner, original_key, clean_key, detail_box, batch, position, ...item }: Row) => ({
   ...item,
   original_url: `/api/items/${item.id}/original`,
   // The key changes with each regeneration, so it doubles as a cache-buster.
   clean_url: clean_key && `/api/items/${item.id}/clean?v=${clean_key.split("/").pop()}`,
 });
-
-const find = (env: Env, id: string, owner: string) =>
-  env.DB.prepare("SELECT * FROM items WHERE id = ? AND owner = ?").bind(id, owner).first<Row>();
 
 async function create(request: Request, env: Env, owner: string) {
   const type = request.headers.get("content-type") ?? "";
@@ -31,46 +23,26 @@ async function create(request: Request, env: Env, owner: string) {
   if (!photo.byteLength) return fail(400, "The photo is empty");
   if (photo.byteLength > MAX_UPLOAD) return fail(413, "That photo is over 10 MB");
 
-  let small: ArrayBuffer;
   try {
-    small = await forVision(env, photo);
+    await env.IMAGES.info(new Blob([photo]).stream());
   } catch (error) {
-    console.error("unreadable photo", error);
+    console.error("unreadable photo", String(error));
     return fail(422, "That file could not be read as a photo");
   }
-  let understood = true;
-  const found = await read(env, small).catch((error) => {
-    console.error("read failed", error);
-    understood = false;
-    return parseReading(null);
-  });
-  if (found.kind === "none") return fail(422, "No clothing found in that photo");
-  if (found.kind === "label") return addLabel(request, env, owner, found);
-
+  const params = new URL(request.url).searchParams;
   const id = crypto.randomUUID();
   const originalKey = `${id}/original`;
   await env.PHOTOS.put(originalKey, photo, { httpMetadata: { contentType: type } });
   const row = await env.DB.prepare(
-    `INSERT INTO items (id, owner, status, name, category, colour, pattern, material, brand, size, fit, description, detail_box, original_key)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-  ).bind(id, owner, understood ? "saved" : "draft", found.name, found.category, found.colour, found.pattern, found.material,
-    found.brand, found.size, found.fit, found.description, found.box ? JSON.stringify(found.box) : "", originalKey).first<Row>();
+    `INSERT INTO items (id, owner, status, name, category, original_key, is_read, batch, position)
+     VALUES (?, ?, 'saved', 'New item', 'other', ?, 0, ?, ?) RETURNING *`,
+  ).bind(id, owner, originalKey, (params.get("batch") ?? "").slice(0, 36) || id, Number(params.get("position")) || 0).first<Row>();
+  await env.ITEMS.create({ id: `${id}-new`, params: { id, owner } });
   return Response.json(view(row!), { status: 201 });
 }
 
-/** A label photo adds its size, brand, fabric and fit to the item photographed just before it. */
-async function addLabel(request: Request, env: Env, owner: string, label: Details) {
-  const after = new URL(request.url).searchParams.get("after");
-  const item = after && (await find(env, after, owner));
-  if (!item) return fail(422, "That looks like a label. Add it together with, and after, a photo of the item");
-  const row = await env.DB.prepare(
-    "UPDATE items SET size = ?, brand = ?, material = ?, fit = ? WHERE id = ? AND owner = ? RETURNING *",
-  ).bind(label.size || item.size, label.brand || item.brand, label.material || item.material, label.fit || item.fit,
-    item.id, owner).first<Row>();
-  return row ? Response.json(view(row)) : fail(404, "Item not found");
-}
-
 async function save(request: Request, env: Env, item: Row) {
+  if (!item.is_read) return fail(409, "This photo is still being read");
   const edits = parseEdits(await request.json().catch(() => null));
   if (typeof edits === "string") return fail(400, edits);
   // Column names come from parseEdits' fixed list, never from the request.
@@ -81,58 +53,17 @@ async function save(request: Request, env: Env, item: Row) {
   return row ? Response.json(view(row)) : fail(404, "Item not found");
 }
 
-/** Makes the item's wardrobe image: pressed by AI, or the real photo cut out. */
-async function makeImage(request: Request, env: Env, item: Row) {
+/** Starts making a new wardrobe image in the background. */
+async function remake(request: Request, env: Env, item: Row) {
   const { real, ...rest } = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   const edits = parseEdits(rest);
   if (typeof edits === "string") return fail(400, edits);
-  const stored = await env.PHOTOS.get(item.original_key);
-  if (!stored) return fail(404, "The original photo is missing");
-  const original = await stored.arrayBuffer();
-  const details = { ...item, ...edits };
-
-  let image: ArrayBuffer | Uint8Array | null = null;
-  let kind: Row["image_kind"] = "failed";
-  let note = "";
-  if (real !== true && !CUTOUT_CATEGORIES.includes(details.category)) {
-    const box = item.detail_box ? (JSON.parse(item.detail_box) as Box) : null;
-    const best = await press(env, original, details, box).catch((error) => {
-      console.error("press failed", item.id, error);
-      return null;
-    });
-    if (best) {
-      image = best.image;
-      kind = "pressed";
-      if (best.score < GOOD_SCORE) note = best.differences;
-    }
-  }
-  if (!image) {
-    try {
-      image = await cutOut(env, original);
-      kind = "cutout";
-    } catch (error) {
-      console.error("cut-out failed", item.id, error);
-    }
-  }
-  if (!image && item.clean_key) return fail(502, "A new image could not be made, so the current one was kept. Please try again.");
-
-  const key = image && `${item.id}/clean/${crypto.randomUUID()}`;
-  if (image && key) await env.PHOTOS.put(key, image, { httpMetadata: { contentType: "image/jpeg" } });
   const row = await env.DB.prepare(
-    "UPDATE items SET clean_key = ?, image_kind = ?, image_note = ? WHERE id = ? AND owner = ? RETURNING *",
-  ).bind(key, kind, note, item.id, item.owner).first<Row>();
-  if (!row) {
-    if (key) await env.PHOTOS.delete(key);
-    return fail(404, "Item not found");
-  }
-  if (item.clean_key) await env.PHOTOS.delete(item.clean_key);
-  return Response.json(view(row));
-}
-
-async function remove(env: Env, item: Row) {
-  await env.DB.prepare("DELETE FROM items WHERE id = ? AND owner = ?").bind(item.id, item.owner).run();
-  await env.PHOTOS.delete([item.original_key, item.clean_key].filter((k) => k !== null));
-  return new Response(null, { status: 204 });
+    "UPDATE items SET image_kind = 'pending', image_note = '' WHERE id = ? AND owner = ? AND is_read = 1 AND image_kind != 'pending' RETURNING *",
+  ).bind(item.id, item.owner).first<Row>();
+  if (!row) return fail(409, "This item's image is already being made");
+  await env.ITEMS.create({ id: `${item.id}-${crypto.randomUUID().slice(0, 8)}`, params: { id: item.id, owner: item.owner, edits, real: real === true } });
+  return Response.json(view(row), { status: 202 });
 }
 
 async function photo(env: Env, key: string | null) {
@@ -160,7 +91,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   if (url.pathname === "/api/items") {
     if (method === "POST") return create(request, env, owner);
     if (method === "GET") {
-      const { results } = await env.DB.prepare("SELECT * FROM items WHERE owner = ? ORDER BY created_at DESC")
+      const { results } = await env.DB.prepare("SELECT * FROM items WHERE owner = ? ORDER BY created_at DESC, position DESC")
         .bind(owner).all<Row>();
       return Response.json(results.map(view));
     }
@@ -172,8 +103,9 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   if (!item) return fail(404, "Item not found");
   switch (`${method} ${match[2] ?? ""}`) {
     case "PATCH ": return save(request, env, item);
-    case "DELETE ": return remove(env, item);
-    case "POST image": return makeImage(request, env, item);
+    case "DELETE ": await remove(env, item);
+      return new Response(null, { status: 204 });
+    case "POST image": return remake(request, env, item);
     case "GET original": return photo(env, item.original_key);
     case "GET clean": return photo(env, item.clean_key);
     default: return fail(405, "Method not allowed");
