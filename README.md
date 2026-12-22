@@ -11,7 +11,7 @@ automatic: each item is described, given a clean image on white, and filed by ca
 
 | Part | Cloudflare service |
 | --- | --- |
-| Site and API | Workers with static assets |
+| Site and API | Workers |
 | Item details | D1 |
 | Original and pressed images | R2 |
 | Resizing, close-ups and background removal | Images |
@@ -34,11 +34,13 @@ OpenAI, through Cloudflare, to make the image. Photos of shoes, accessories and 
     npm test
     npm run typecheck
 
-## First deployment
+## Deploy
 
-1. `npx wrangler d1 create wardrobe` and add the returned `database_id` to `wrangler.jsonc`.
-2. `npx wrangler r2 bucket create wardrobe-photos`
-3. `npm run deploy`
-4. In the Cloudflare dashboard, open the Worker's Access settings, require sign-in, and allow your email address.
+    npm run deploy     # updates the live database, then the app
 
-Later deployments only need `npm run deploy`.
+Live at https://wardrobe.cosgrdale.workers.dev, behind the Cloudflare Access application "Wardrobe". To let someone else
+in, add their email address to its policy in Zero Trust > Access > Applications. They get their own, separate wardrobe.
+
+To set it up in another account: create the D1 database and R2 bucket named in `wrangler.jsonc`, deploy, create an Access
+application for the Worker, then put the database ID, Access team domain and application audience (AUD) in
+`wrangler.jsonc` and deploy again. Until that is done the app refuses every request.

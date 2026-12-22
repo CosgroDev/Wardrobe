@@ -1,4 +1,6 @@
 import { GOOD_SCORE, cutOut, forVision, press, read } from "./ai.ts";
+import { signedInEmail } from "./auth.ts";
+import { page } from "./pages.ts";
 import { CUTOUT_CATEGORIES, parseEdits, parseReading, type Box, type Details } from "./garment.ts";
 
 const MAX_UPLOAD = 10 * 1024 * 1024;
@@ -146,8 +148,9 @@ async function photo(env: Env, key: string | null) {
 }
 
 async function route(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-  // Fails closed: without Cloudflare Access in front, nobody gets in.
-  const owner = (await (ctx as any).access?.getIdentity())?.email?.toLowerCase();
+  // ctx.access also lets wrangler dev simulate a signed-in user.
+  const owner = (await (ctx as any).access?.getIdentity())?.email?.toLowerCase()
+    ?? (await signedInEmail(request, env.ACCESS_TEAM_DOMAIN, env.ACCESS_AUD));
   if (!owner) return fail(401, "Please sign in. Cloudflare Access must be enabled for this app.");
 
   const url = new URL(request.url);
@@ -180,6 +183,8 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
 export default {
   async fetch(request, env, ctx) {
     try {
+      const { pathname } = new URL(request.url);
+      if (!pathname.startsWith("/api/")) return page(request.method, pathname);
       return await route(request, env, ctx);
     } catch (error) {
       console.error(error);

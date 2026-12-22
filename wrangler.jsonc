@@ -6,13 +6,15 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
-  "assets": { "directory": "./public", "run_worker_first": ["/api/*"] },
-  // database_id is filled in when the database is created (see README).
-  "d1_databases": [{ "binding": "DB", "database_name": "wardrobe", "migrations_dir": "migrations" }],
+  // The page files are bundled into the Worker as text and served by src/pages.ts.
+  "rules": [{ "type": "Text", "globs": ["**/public/*"], "fallthrough": true }],
+  "d1_databases": [{ "binding": "DB", "database_name": "wardrobe", "database_id": "c82ebbfe-9349-40ab-88d7-a3530215e02a", "migrations_dir": "migrations" }],
   "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "wardrobe-photos" }],
   "ai": { "binding": "AI" },
   // Remote in development because the local version cannot remove backgrounds.
   "images": { "binding": "IMAGES", "remote": true },
+  // Not secret: they identify the Cloudflare Access application whose sign-ins are accepted.
+  "vars": { "ACCESS_TEAM_DOMAIN": "https://long-tooth-6139.cloudflareaccess.com", "ACCESS_AUD": "743477d18b1f794d745a50d4e8c14e64dbc349e3c2b30f79c572b50a31db7dd0" },
   "observability": { "enabled": true },
   // Local development only: simulates a signed-in Cloudflare Access user.
   "access": { "dev": { "aud": "wardrobe-dev", "identity": { "email": "dev@example.com" } } }
